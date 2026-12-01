@@ -1,0 +1,5 @@
+{
+  "steps": [
+    { "op": "foreign_socket", "expect": { "refused": "listen_socket_foreign", "answered": false, "exit": 0 } }
+  ]
+}

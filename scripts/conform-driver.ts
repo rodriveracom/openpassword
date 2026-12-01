@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { service } from '../server/service.ts'
 import { heldSocket, ListenError } from '../server/listen.ts'
+import { foreignSocket } from '../tests/fixtures/foreign-socket.ts'
 import { releaseOf, stageOf } from '../server/hold.ts'
 import { HandoverError } from '../server/handover.ts'
 import type { Release } from '../server/release.ts'
@@ -62,6 +63,7 @@ async function handle(q: any) {
   if (q.op === 'release_request') return { attempt: releaseOf(q.text) ?? null }
   // Runs a broker process of its own.
   if (q.op === 'repeated_stop') return await repeatedStop()
+  if (q.op === 'foreign_socket') return await foreignSocket()
   if (q.op === 'writer') {
     const db = new DatabaseSync(join(home, 'vault.sqlite'))
     try {

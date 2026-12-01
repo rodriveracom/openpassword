@@ -47,6 +47,10 @@ export async function listenServer(server: Server, held: boolean, port: number) 
 // Proxies, the console and clients dial this address. A socket anywhere else would expose a service or strand them.
 function loopback(server: Server, port: number) {
   const at = server.address()
-  if (!at || typeof at === 'string' || at.address !== '127.0.0.1' || at.port !== port)
+  if (!at || typeof at === 'string' || at.address !== '127.0.0.1' || at.port !== port) {
+    // Closed before anything waiting on it is accepted: this runs in the same turn as the start of listening, and
+    // closing the server takes longer than that.
+    server.close()
     throw new ListenError('listen_socket_foreign', 'The handed socket must listen on 127.0.0.1:' + port)
+  }
 }

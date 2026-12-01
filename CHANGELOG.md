@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- A broker or console given a listening socket away from the loopback address now closes it at once, so that a caller already waiting on it is not answered while the process ends.
 - A broker that is told to stop twice still finishes the requests it has: a second delivery of the same signal used to end it at once.
 - The JavaScript client, and with it the CLI and MCP tools, sends a request again by itself, starting new attempts for up to 30 seconds, when the broker answers `broker_updating`: nothing was sent to a provider or billed. No other refusal is repeated; a call that may be billed is left to the caller, so that it is never charged twice without asking.
 - The console has its own server entry (`server/console.ts`). It can take its listening socket from the service manager, stops accepting when told to stop, and gives open calls such as model streams up to 65 seconds. The shipped units still run `next start`.

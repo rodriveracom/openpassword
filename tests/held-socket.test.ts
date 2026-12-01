@@ -11,6 +11,7 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { setTimeout as sleep } from 'node:timers/promises'
+import { foreignSocket } from './fixtures/foreign-socket.ts'
 
 const fixture = (name: string) => fileURLToPath(new URL('./fixtures/' + name, import.meta.url))
 async function holder(t: TestContext, address: string, env: Record<string, string> = {}) {
@@ -226,7 +227,13 @@ test('a hold keeps a started broker off the vault, then from callers, until it i
   assert.equal(await held.stop(), '0')
 })
 
-test('a handed socket away from the loopback address is refused', async (t) => {
+test('a handed socket away from the loopback address is refused after the store is opened', async (t) => {
   const held = await holder(t, '0.0.0.0')
   assert.equal(await held.start(), 'listen_socket_foreign')
+  // The socket is only checked once the broker listens, by which time the store is open.
+  assert.ok(existsSync(join(held.dir, 'vault.sqlite')))
+})
+
+test('a caller waiting on a foreign socket is not answered', async () => {
+  assert.deepEqual(await foreignSocket(), { refused: 'listen_socket_foreign', answered: false, exit: 0 })
 })
