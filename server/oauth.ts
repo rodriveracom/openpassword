@@ -17,6 +17,7 @@ export const oauthConfig = z.object({
     'https://www.googleapis.com/auth/spreadsheets',
     'https://www.googleapis.com/auth/calendar.readonly',
     'https://www.googleapis.com/auth/youtube.readonly',
+    'https://www.googleapis.com/auth/youtube',
   ]),
   label: z.string().min(1).max(200),
 })
