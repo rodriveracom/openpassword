@@ -2750,6 +2750,11 @@ function createService(
         }
         const found = (await check.json()) as { items?: { status?: { privacyStatus?: string } }[] }
         if (found.items?.[0]?.status?.privacyStatus !== 'private') throw Error('Playlist is not private')
+        // The grant, the dispatch policy and the connection may have changed while that answer was awaited.
+        grant(r)
+        checkDispatch(g.tenant, c.provider, a.id)
+        const live = conn(g.tenant, c.id)
+        if (!live.active || live.revision !== c.revision) fail(409, 'Connection changed')
       }
       if (draftId) {
         request.url.pathname += '/' + draftId
