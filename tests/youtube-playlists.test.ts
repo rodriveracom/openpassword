@@ -26,10 +26,35 @@ test('YouTube playlist and video routes are fixed and reject undeclared fields',
     build('youtube.videos.update', {
       part: 'snippet',
       id: 'abcdefghijk',
-      snippet: { title: 'Title', categoryId: '27' },
+      snippet: { title: 'Title', description: 'Text', categoryId: '27', tags: [] },
     }).init.method,
     'PUT',
   )
+  // The provider replaces what it is given, so a partial snippet and any status are refused.
+  assert.throws(() =>
+    build('youtube.videos.update', {
+      part: 'snippet',
+      id: 'abcdefghijk',
+      snippet: { title: 'Title', categoryId: '27' },
+    }),
+  )
+  assert.throws(() =>
+    build('youtube.videos.update', {
+      part: 'snippet,status',
+      id: 'abcdefghijk',
+      snippet: { title: 'T', description: '', categoryId: '27', tags: [] },
+      status: { privacyStatus: 'public' },
+    }),
+  )
+  // New playlists are private, stated explicitly.
+  assert.throws(() =>
+    build('youtube.playlists.create', {
+      part: 'snippet,status',
+      snippet: { title: 'Open' },
+      status: { privacyStatus: 'public' },
+    }),
+  )
+  assert.throws(() => build('youtube.playlists.create', { part: 'snippet', snippet: { title: 'x' } }))
   assert.throws(() => build('youtube.playlists.create', { part: 'snippet', url: 'https://example.com' }))
   assert.throws(() => build('youtube.videos.update', { part: 'snippet', id: 'abcdefghijk' }))
 })

@@ -418,7 +418,7 @@ providers.google_workspace.actions.push(
     '/youtube/v3/videos',
     'part',
     'PUT',
-    'id snippet status',
+    'id snippet',
     'id snippet',
   ),
   action(
@@ -967,6 +967,26 @@ export function buildRequest(
       )
         throw Error('Invalid row')
     }
+  }
+  // Publication is for the operator's own rule: details only, and new playlists stay private.
+  if (operation === 'youtube.videos.update') {
+    const snippet = args.snippet as Record<string, unknown> | undefined
+    if (
+      args.part !== 'snippet' ||
+      !snippet ||
+      typeof snippet !== 'object' ||
+      // The provider replaces everything it is given, so every field is stated, never implied.
+      typeof snippet.title !== 'string' ||
+      typeof snippet.description !== 'string' ||
+      typeof snippet.categoryId !== 'string' ||
+      !Array.isArray(snippet.tags)
+    )
+      throw Error('State title, description, categoryId and tags in full')
+  }
+  if (operation === 'youtube.playlists.create') {
+    const status = args.status as { privacyStatus?: unknown } | undefined
+    if (args.part !== 'snippet,status' || status?.privacyStatus !== 'private')
+      throw Error('New playlists are private')
   }
   if (operation === 'github.repos.search') {
     if (!url.searchParams.has('sort')) url.searchParams.set('sort', 'updated')

@@ -2451,6 +2451,15 @@ function createService(
     } catch {
       return fail(422, 'Invalid operation arguments')
     }
+    if (a.id === 'youtube.playlist_items.insert') {
+      // Only playlists the owner listed on the connection as `playlist:<id>` may be added to.
+      const allowed: string[] = JSON.parse(
+        get('SELECT labels FROM resources WHERE conn=?', c.id)?.labels || '[]',
+      )
+      const playlist = (b.arguments.snippet as { playlistId?: unknown } | undefined)?.playlistId
+      if (typeof playlist !== 'string' || !allowed.includes('playlist:' + playlist))
+        fail(403, 'Resource outside connection')
+    }
     if (
       ['google_sheets', 'supabase_data'].includes(c.provider) ||
       ['revolut.business.transactions.read_page', 'revolut.transactions.list'].includes(a.id)

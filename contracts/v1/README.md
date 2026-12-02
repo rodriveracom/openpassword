@@ -164,3 +164,12 @@ The key stays claimed for 24 hours. Once the route has been reached the key is s
 included, because a route can use up a one-time ticket before it refuses; a corrected request needs a new key. A request
 turned away before that (an invalid key, no session, a pending passkey approval, a draining broker) leaves the key free.
 Sign-in, sign-out, switching workspace and revealing a stored value ignore the header.
+
+## YouTube playlists and video details
+
+Operations `youtube.videos.list`, `youtube.playlists.list`, `youtube.playlists.create`, `youtube.playlist_items.insert` and `youtube.videos.update` run through the Google connection like other fixed operations, with the connection's grant and the request-bound approval.
+
+- `youtube.videos.update` edits details only: `part` is `snippet`, and the snippet states `title`, `description`, `categoryId` and `tags` in full. The provider replaces what it is given, so read the video first (`youtube.videos.list`) and send back every field you mean to keep; a partial snippet is refused. It cannot change visibility.
+- `youtube.playlists.create` makes a private playlist (`part` is `snippet,status`, `privacyStatus` is `private`).
+- `youtube.playlist_items.insert` adds only to playlists the owner listed on the connection as `playlist:<id>`; any other playlist is refused as outside the connection.
+- Making a video or playlist public is not offered here.
