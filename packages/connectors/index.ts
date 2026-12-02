@@ -395,6 +395,32 @@ providers.google_workspace.actions.push(
     'video_id size_bytes content_sha256 mime_type name language',
     'video_id size_bytes content_sha256 mime_type language',
   ),
+  action('youtube.videos.list', '/youtube/v3/videos', 'part id'),
+  action('youtube.playlists.list', '/youtube/v3/playlists', 'part mine maxResults pageToken'),
+  action(
+    'youtube.playlists.create',
+    '/youtube/v3/playlists',
+    'part',
+    'POST',
+    'snippet status',
+    'snippet',
+  ),
+  action(
+    'youtube.playlist_items.insert',
+    '/youtube/v3/playlistItems',
+    'part',
+    'POST',
+    'snippet',
+    'snippet',
+  ),
+  action(
+    'youtube.videos.update',
+    '/youtube/v3/videos',
+    'part',
+    'PUT',
+    'id snippet',
+    'id snippet',
+  ),
   action(
     'google.drive.replies.list',
     '/drive/v3/files/{id}/comments/{comment}/replies',
@@ -941,6 +967,26 @@ export function buildRequest(
       )
         throw Error('Invalid row')
     }
+  }
+  // Publication is for the operator's own rule: details only, and new playlists stay private.
+  if (operation === 'youtube.videos.update') {
+    const snippet = args.snippet as Record<string, unknown> | undefined
+    if (
+      args.part !== 'snippet' ||
+      !snippet ||
+      typeof snippet !== 'object' ||
+      // The provider replaces everything it is given, so every field is stated, never implied.
+      typeof snippet.title !== 'string' ||
+      typeof snippet.description !== 'string' ||
+      typeof snippet.categoryId !== 'string' ||
+      !Array.isArray(snippet.tags)
+    )
+      throw Error('State title, description, categoryId and tags in full')
+  }
+  if (operation === 'youtube.playlists.create') {
+    const status = args.status as { privacyStatus?: unknown } | undefined
+    if (args.part !== 'snippet,status' || status?.privacyStatus !== 'private')
+      throw Error('New playlists are private')
   }
   if (operation === 'github.repos.search') {
     if (!url.searchParams.has('sort')) url.searchParams.set('sort', 'updated')

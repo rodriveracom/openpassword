@@ -2451,6 +2451,28 @@ function createService(
     } catch {
       return fail(422, 'Invalid operation arguments')
     }
+    if (a.id === 'youtube.playlist_items.insert') {
+      // Only playlists the owner listed on the connection as `playlist:<id>` may be added to.
+      const allowed: string[] = JSON.parse(
+        get('SELECT labels FROM resources WHERE conn=?', c.id)?.labels || '[]',
+      )
+      const snippet = b.arguments.snippet as
+        | { playlistId?: unknown; resourceId?: { kind?: unknown; videoId?: unknown } }
+        | undefined
+      const playlist = snippet?.playlistId
+      // A malformed request is refused as such; a well-formed one for a playlist the owner did not list is outside.
+      if (
+        !snippet ||
+        typeof snippet !== 'object' ||
+        typeof playlist !== 'string' ||
+        !/^[A-Za-z0-9_-]{2,64}$/.test(playlist) ||
+        snippet.resourceId?.kind !== 'youtube#video' ||
+        typeof snippet.resourceId.videoId !== 'string' ||
+        !/^[A-Za-z0-9_-]{11}$/.test(snippet.resourceId.videoId)
+      )
+        fail(422, 'Invalid operation arguments')
+      if (!allowed.includes('playlist:' + playlist)) fail(403, 'Resource outside connection')
+    }
     if (
       ['google_sheets', 'supabase_data'].includes(c.provider) ||
       ['revolut.business.transactions.read_page', 'revolut.transactions.list'].includes(a.id)
@@ -2714,6 +2736,26 @@ function createService(
         )
       )
         throw Error('Upload unavailable')
+      if (a.id === 'youtube.playlist_items.insert') {
+        // A listed playlist may be public, and a video added to a public playlist is discoverable whatever its own
+        // setting. The destination is read now, with the same credential, and must be private at this moment.
+        const playlist = String((b.arguments.snippet as { playlistId: string }).playlistId)
+        const check = await send(
+          'https://www.googleapis.com/youtube/v3/playlists?part=status&id=' + encodeURIComponent(playlist),
+          { headers: request.init.headers, redirect: 'error', signal: AbortSignal.timeout(15000) },
+        )
+        if (!check.ok) {
+          await check.body?.cancel()
+          throw Error('Playlist is not private')
+        }
+        const found = (await check.json()) as { items?: { status?: { privacyStatus?: string } }[] }
+        if (found.items?.[0]?.status?.privacyStatus !== 'private') throw Error('Playlist is not private')
+        // The grant, the dispatch policy and the connection may have changed while that answer was awaited.
+        grant(r)
+        checkDispatch(g.tenant, c.provider, a.id)
+        const live = conn(g.tenant, c.id)
+        if (!live.active || live.revision !== c.revision) fail(409, 'Connection changed')
+      }
       if (draftId) {
         request.url.pathname += '/' + draftId
         const before = await send(request.url, {
