@@ -164,3 +164,35 @@ The key stays claimed for 24 hours. Once the route has been reached the key is s
 included, because a route can use up a one-time ticket before it refuses; a corrected request needs a new key. A request
 turned away before that (an invalid key, no session, a pending passkey approval, a draining broker) leaves the key free.
 Sign-in, sign-out, switching workspace and revealing a stored value ignore the header.
+
+## Gemini image generation
+
+A Google Gemini connection (`google_gemini`) holds one API key, pasted by the owner. The operation
+`gemini.image.generate` calls `POST /v1beta/models/{model}:generateContent` on `generativelanguage.googleapis.com`, and
+the key travels only in the `x-goog-api-key` header, never in the address.
+
+- `model` is required and must be `gemini-3.1-flash-image`, the only model for now.
+- `prompt` is required text of at most 4000 characters. `aspect_ratio` is optional: `1:1`, `2:3`, `3:2`, `3:4`, `4:3`,
+  `4:5`, `5:4`, `9:16`, `16:9` or `21:9`. `count` is optional and may only be `1`: the broker returns one image for one request. That limits what the broker hands back; it is not a promise about how the provider bills a request.
+- The connector builds the whole request from these fields (the prompt, an image-only response and the ratio). An agent
+  supplies no other field of it; any other argument is refused as invalid arguments (422) before the provider is called.
+- The answer is returned as a sealed artifact, not inline: `artifact.artifact_id`, `content_sha256`, `size_bytes`,
+  `media_type` (`image/png`, `image/jpeg` or `image/webp`) and `filename` (`image.png`, `image.jpg` or `image.webp`).
+  The agent fetches the bytes from `GET /v1/artifacts/{id}` within 15 minutes, with the grant that made the call. The
+  provider's answer is read under a 24 MiB cap and the image must be at most 10 MiB. The image returned is the final
+  inline part of one of those three types, matched exactly (a name such as `constructor` is no type); its data must be
+  plain base64 that decodes to bytes beginning as that type does (PNG signature for `image/png`, JPEG start of image for
+  `image/jpeg`, RIFF with WEBP for `image/webp`). An answer without such an image makes no artifact.
+- Making an image costs money, so each call needs the owner's approval, bound to the request, like any other operation
+  that acts on the owner's account: the first call answers `approval_required` and the provider is not asked until it is
+  approved. A call refused for its arguments (422) or because artifact storage is full (409) never reaches approval.
+- Artifacts that have expired are removed from the store by any broker request that handles artifacts, and by a timer, not
+  only by a mail operation. A workspace may keep at most 256 MiB (sealed size) in artifacts that have not expired, whichever
+  operation made them: every artifact, mail pages and receipts included, is stored through one routine that enforces
+  this. A new image call is refused with 409 when the limit is already reached. Any artifact that would not fit is not
+  stored, and the outcome carries the code `ARTIFACT_STORAGE_FULL`.
+- After the provider answers, and before the image is stored, the connection is checked again. If it has been retired, or
+  changed in any way that raises its revision (a new key included), nothing is stored and the call is refused with 409
+  `Connection changed`; the record of the call is kept, and a repeat of it is refused with the same 409.
+- An artifact stored without a media type or filename (an earlier shape) is still downloaded as
+  `application/octet-stream` with the attachment filename `receipt`.

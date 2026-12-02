@@ -30,6 +30,33 @@ function action(
 function provider(name: string, group: string, origin: string, ...actions: Action[]): Provider {
   return { name, group, origin, actions }
 }
+// One image model for now. The request is built here from the prompt and the aspect ratio alone; the caller supplies
+// no other field of it.
+export const geminiModels = ['gemini-3.1-flash-image']
+export const geminiAspectRatios = ['1:1', '2:3', '3:2', '3:4', '4:3', '4:5', '5:4', '9:16', '16:9', '21:9']
+const geminiPromptMax = 4000
+function geminiCheck(args: Record<string, unknown>) {
+  if (typeof args.model !== 'string' || !geminiModels.includes(args.model)) throw Error('Unsupported model')
+  if (typeof args.prompt !== 'string' || !args.prompt.trim() || args.prompt.length > geminiPromptMax)
+    throw Error('Invalid prompt')
+  if (
+    args.aspect_ratio !== undefined &&
+    (typeof args.aspect_ratio !== 'string' || !geminiAspectRatios.includes(args.aspect_ratio))
+  )
+    throw Error('Unsupported aspect ratio')
+  // The API gives one image for one request of these models, so one is all that is made.
+  if (args.count !== undefined && args.count !== 1) throw Error('One image per request')
+}
+function geminiBody(args: Record<string, unknown>) {
+  geminiCheck(args)
+  return {
+    contents: [{ role: 'user', parts: [{ text: args.prompt }] }],
+    generationConfig: {
+      responseModalities: ['IMAGE'],
+      ...(args.aspect_ratio === undefined ? {} : { imageConfig: { aspectRatio: args.aspect_ratio } }),
+    },
+  }
+}
 export const providers: Record<string, Provider> = {
   google_workspace: provider(
     'Google Workspace',
@@ -115,6 +142,19 @@ export const providers: Record<string, Provider> = {
       'POST',
       'subject content',
       'subject content',
+    ),
+  ),
+  google_gemini: provider(
+    'Google Gemini',
+    'Model providers',
+    'https://generativelanguage.googleapis.com',
+    action(
+      'gemini.image.generate',
+      '/v1beta/models/{model}:generateContent',
+      '',
+      'POST',
+      'prompt aspect_ratio count',
+      'prompt',
     ),
   ),
   hubspot: provider(
@@ -849,7 +889,11 @@ export function buildRequest(
     path = path.replace('~account', account)
     headers.Authorization = 'Basic ' + Buffer.from(account + ':' + token).toString('base64')
   } else if (providerId === 'kit') headers['X-Kit-Api-Key'] = secret
-  else if (providerId !== 'briefing_sources') headers.Authorization = 'Bearer ' + secret
+  else if (providerId === 'google_gemini') {
+    // The key travels only in this header: never in the address, which is logged, and never as a bearer.
+    if (!/^[\x21-\x7e]{1,300}$/.test(secret)) throw Error('Invalid Gemini credential')
+    headers['x-goog-api-key'] = secret
+  }  else if (providerId !== 'briefing_sources') headers.Authorization = 'Bearer ' + secret
   if (providerId === 'notion') headers['Notion-Version'] = '2022-06-28'
   let origin = p.origin
   if (providerId === 'supabase_data') {
@@ -942,6 +986,7 @@ export function buildRequest(
         throw Error('Invalid row')
     }
   }
+  if (operation === 'gemini.image.generate') geminiCheck(args)
   if (operation === 'github.repos.search') {
     if (!url.searchParams.has('sort')) url.searchParams.set('sort', 'updated')
     if (!url.searchParams.has('order')) url.searchParams.set('order', 'desc')
@@ -1038,6 +1083,7 @@ export function buildRequest(
     } else data = { source_info }
   }
   if (loopEffects.includes(operation)) data = loopsDraftBody(operation, args)
+  if (operation === 'gemini.image.generate') data = geminiBody(args)
   let body: string | undefined
   if (a.method !== 'GET') {
     const form = providerId === 'twilio'

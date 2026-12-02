@@ -171,6 +171,8 @@ for (const [id, p] of Object.entries(providers))
           content: { plain_text: 'sample' },
         }
       if (a.id.endsWith('.batch_update')) args.requests = []
+      if (a.id === 'gemini.image.generate')
+        Object.assign(args, { model: 'gemini-3.1-flash-image', prompt: 'A lighthouse at dusk' })
       if (id === 'google_sheets')
         Object.assign(args, {
           spreadsheet_id: 'a'.repeat(24),
