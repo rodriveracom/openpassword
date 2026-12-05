@@ -178,6 +178,16 @@ Keep the reverse proxy's response timeout above 20 seconds. Each broker process 
 
 To reproduce the gateway load checks, in the project root on a development machine as an ordinary account (no sudo), run `node --import tsx scripts/gateway-load.ts --minute` for 3,000 scheduled chat requests over one minute or omit `--minute` for a 40-client burst. Both use loopback HTTP, a disposable SQLite vault and a simulated upstream. The check verifies dispatches, saved requests, consumption records and the grant's activity cursor.
 
+## Check an installation
+
+**Run as:** your own account through sudo · **Where:** the installed server · **sudo:** yes
+
+```sh
+sudo sh /opt/openpassword/current/deploy/verify-install.sh
+```
+
+It changes nothing. It checks that both units are active, that every TCP listener of either unit is on loopback and each listens on its configured port, that both health endpoints answer, and that the state directory is closed to group and others. It takes only the two ports and the broker's state directory path from the units' settings, and opens no file in that directory. If the broker unit reads an environment file, unsets the name, quotes or escapes its settings, or names no directory, add `--state-dir DIR`, where DIR is the directory you have confirmed the running broker uses. It must agree with any value the unit itself sets, and the check fails when the unit names the directory in a form it cannot read with certainty. From a machine that must not reach the service ports, `sh deploy/verify-install.sh --outside vault.example.com 3000 4141` checks that HTTPS returns the health result there and that neither port accepts a connection. It ignores proxies and curl configuration files, and counts anything inconclusive as a failure. It does not cover a socket held by a systemd socket unit, UDP or Unix sockets, or a firewall.
+
 ## Upgrade a running systemd installation
 
 The release signer supplies the detached CLI signature as described in [SECURITY.md](../SECURITY.md). The Linux gate uses Node v24.19.0, runs the test suite, builds the exact commit with `make package COMMIT=<full-sha>`, then runs `make checksum`. Record the approved **archive digest, commit, version and architecture** independently of the file transfer. Keep the archive in gate custody.
