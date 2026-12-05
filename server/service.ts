@@ -7,6 +7,7 @@ import { Refusal } from './refusal.ts'
 import { isIP } from 'node:net'
 import { httpContract } from './http-contract.ts'
 import { personalVault } from './personal-vault.ts'
+import { sshBroker } from './ssh-broker.ts'
 import { hosts } from './hosts.ts'
 import releasePackage from '../package.json' with { type: 'json' }
 import { activity } from './activity.ts'
@@ -542,6 +543,22 @@ function createService(
     actor(g.id)
     return g
   }
+  sshBroker(api, db, {
+    session,
+    grant,
+    identity: hostAccess.identity,
+    event,
+    seal,
+    open,
+    issuer: (g) => {
+      try {
+        checkIssuer(g)
+        return true
+      } catch {
+        return false
+      }
+    },
+  })
   for (const path of ['/admin/activity', '/v1/activity']) {
     api.get(path, async (r, reply) => {
       const q = z
@@ -689,6 +706,8 @@ function createService(
             : err.message,
       // Clients show agents only a detail marked public.
       ...(err instanceof Refusal && status < 500 ? { public: true } : {}),
+      // A closed-set code carries no detail, so it is safe to show with a 5xx refusal too.
+      ...(err instanceof Refusal && err.code ? { code: err.code } : {}),
     })
   })
   // What a finished model call leaves in the vault, whichever broker made it.

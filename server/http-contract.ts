@@ -163,6 +163,50 @@ export const httpContract = {
     '/v1/device/revoke': {
       post: endpoint('revoke', 'Revoke the authenticated grant', { empty: true }),
     },
+    '/v1/ssh/requests': {
+      post: endpoint('sshRequest', 'Ask for a short-lived user on a target host, with a public key just made', {
+        body: schema(
+          z.object({
+            target_id: text,
+            public_key: text,
+            purpose: text,
+            lease_seconds: z.number().int().optional(),
+            login_seconds: z.number().int().optional(),
+            idempotency_key: text,
+          }).strict(),
+        ),
+        result: schema(z.object({ id: text, state: text, principal: text, intent_sha256: text, approve_by: text })),
+      }),
+    },
+    '/v1/ssh/requests/{id}': {
+      get: endpoint('sshRequestGet', 'Read a request; the certificate appears once issued and while it is valid', {
+        parameters: [{ in: 'path', name: 'id', required: true, schema: { type: 'string' } }],
+      }),
+      post: endpoint('sshRequestAct', 'Append :issue to take the certificate once, or :end to end the lease', {
+        parameters: [{ in: 'path', name: 'id', required: true, schema: { type: 'string' } }],
+        body: schema(z.object({}).strict()),
+      }),
+    },
+    '/v1/ssh/keeper/poll': {
+      post: endpoint('sshKeeperPoll', 'A keeper reads the signed, complete list of leases for its host', {
+        security: [{ hostProof: [] }],
+        body: schema(z.object({}).strict()),
+        result: schema(z.object({ sequence: z.number(), snapshot: text, signature: text })),
+      }),
+    },
+    '/v1/ssh/keeper/report': {
+      post: endpoint('sshKeeperReport', 'A keeper reports a lease ready, removed, failed or unclean', {
+        security: [{ hostProof: [] }],
+        body: schema(
+          z.object({
+            lease_id: text,
+            state: z.enum(['ready', 'removed', 'failed', 'unclean']),
+            counts: z.record(z.string(), z.number()).optional(),
+          }).strict(),
+        ),
+        result: schema(z.object({ ok: z.literal(true) })),
+      }),
+    },
     '/v1/whoami': {
       get: endpoint('whoami', 'Identify the authenticated agent', {
         result: schema(
