@@ -182,3 +182,6 @@ export const describeAction = (id: string) =>
       : id.endsWith('.models')
         ? 'List the models on offer'
         : id)
+// Anything that changes something at the service waits for a person; these two only read.
+export const asksEachTime = (a: { id: string; method: string }) =>
+  a.method !== 'GET' && !['tiktok.status', 'tiktok.creator_info'].includes(a.id)

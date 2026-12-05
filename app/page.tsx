@@ -7,6 +7,7 @@ import { Authentication, ConsoleLogin, Profile } from './authentication'
 import { WorkspaceSwitcher } from './workspace-switcher'
 import { FingerprintOffer, laterKey } from './fingerprint'
 import { describeAction } from './action-words'
+import { BundlePage } from './bundle-page'
 import { budgetMicro, dollars, rateMicro } from './money'
 import { resourceFields } from './resource-words'
 import { ProviderDirectory } from './provider-directory'
@@ -64,6 +65,7 @@ type Grant = {
   host_revoked?: number
   host?: string
   model: string | null
+  add_missing_limit?: number
   id: string
   label: string
   connection_id: string
@@ -237,13 +239,14 @@ export default function Page() {
   const pathname = usePathname()
   const [navigation, setNavigation] = useState(false)
   const [w, W] = useState<Workspace | null>(null)
+  const bundle = pathname.startsWith('/bundles/') ? pathname.slice('/bundles/'.length) : ''
   const tab =
     pathname === '/' ||
     pathname.startsWith('/vault/') ||
     (pathname === '/team' && w && w.role !== 'owner')
       ? 'Vault items'
       : (tabs.find(([t]) => paths[t] === pathname)?.[0] ??
-        (pathname === '/device'
+        (pathname === '/device' || bundle
           ? 'Agent access'
           : pathname.startsWith('/approvals/')
             ? 'Approvals'
@@ -488,6 +491,7 @@ export default function Page() {
                   model: f.model,
                   calls: Number(f.calls),
                   max_tokens: Number(f.max_tokens),
+                  ...(f.add_missing_limit ? { add_missing_limit: true } : {}),
                   ...(f.budget
                     ? {
                         tariff: {
@@ -692,7 +696,22 @@ export default function Page() {
           </div>
         </header>
         <div className="canvas">
-          {tab === 'Team overview' ? (
+          {bundle ? (
+            <>
+              {error && !modal && error}
+              <BundlePage
+                key={w.tenant + '/' + bundle}
+                id={bundle}
+                revision={revision}
+                providers={w.providers}
+                busy={busy}
+                request={request}
+                work={work}
+                reload={load}
+                addKey={(provider) => show('connection', provider)}
+              />
+            </>
+          ) : tab === 'Team overview' ? (
             <TeamOverview
               key={w.tenant}
               name={name || w.tenant}
@@ -970,6 +989,8 @@ export default function Page() {
                             <small>
                               Can: {JSON.parse(g.ops).map(describeAction).join(', ')}
                               {g.model && ' · Model ' + g.model}
+                              {!!g.add_missing_limit &&
+                                ' · A request with no length limit gets this grant’s limit'}
                             </small>
                             {g.connected_at && (
                               <small>Client connected {stamp(g.connected_at)}</small>
@@ -1694,6 +1715,10 @@ export default function Page() {
                           max="32768"
                           defaultValue="1024"
                         />
+                      </label>
+                      <label className="check">
+                        <input type="checkbox" name="add_missing_limit" />
+                        <span>If a request sets no length limit, use this grant’s limit (Optional)</span>
                       </label>
                       <details>
                         <summary>Spending limit (Optional)</summary>
