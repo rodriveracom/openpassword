@@ -13,11 +13,12 @@ For a model call, run `node examples/http/agent.ts chat` and approve a model gra
 | Request | Use |
 | --- | --- |
 | POST /v1/device/authorizations | Send `{"device_name":"My service"}`. Display the pairing ID to the operator. Keep the returned device code private. |
+| POST /v1/bundles | From an enrolled host only: ask the owner to approve many grants at once. See [grant bundles](grant-bundles.md). |
 | POST /v1/device/token | Send `{"device_code":"…"}`. Poll at the returned interval. HTTP 428 means approval is still pending. Stop at expiry and back off on 429. |
 | GET /v1/whoami, /v1/session | Read the agent identity, connection and expiry. |
 | GET /v1/connections, /v1/capabilities | Discover the authorized connection, provider operations and model lease. |
 | POST /v1/operations/{operation_id}:invoke | Send the operation ID, connection ID, arguments, expected binding and an idempotency key. |
-| GET /v1/models, POST /v1/chat/completions | Discover and use the granted model. Supply model, messages and a positive max_tokens. Set stream to true for server-sent events. |
+| GET /v1/models, POST /v1/chat/completions | Discover and use the granted model. Supply model, messages and a positive max_tokens or max_completion_tokens (a grant may be set to supply it). Set stream to true for server-sent events. See [the contract](../contracts/v1/README.md) for the accepted fields. |
 | GET /v1/activity?after=42&wait=20000 | Read the grant's activity after a cursor. Wait is in milliseconds. Use the returned cursor for the next request. |
 | POST /v1/device/token/refresh | Send the refresh token in the JSON body. Serialize refreshes and atomically replace both tokens. |
 | POST /v1/device/revoke | Revoke this agent grant. Success returns HTTP 204. |
@@ -42,6 +43,8 @@ The example obtains the proof directly from the signing socket. A Node service u
 ```
 
 Use the broker's configured public origin without a trailing slash. For JSON, the broker hashes its parsed body serialized with JavaScript JSON.stringify. Match that representation, including escaping, numeric formatting and property order. A bodyless request or absent authorization uses the hash of the empty string. Binary routes use the body bytes. Sign again after changing any input or retrying. Standalone grants in workspaces that explicitly allow them use the same HTTP routes with the bearer token alone.
+
+A program that cannot sign, such as a stock OpenAI SDK, can use a host-bound grant through [the loopback proxy](operations.md#use-an-openai-sdk-with-a-host-bound-grant).
 
 For example, this calls the deployed API with curl on an approved host. Supply the short-lived agent token as OPENPASSWORD_ACCESS_TOKEN through the calling service’s secret store. From the repository root, use Node 24 to request a proof and pass the headers to curl on stdin.
 

@@ -61,7 +61,7 @@ Under **Workspace → Register app**, enter the application's exact HTTPS callba
 
 ## Browser acceptance
 
-After a production build, in the project root on a development or gate machine, as an ordinary account (no sudo), run `npm run test:browser` with Chromium installed and `openssl` on PATH (it makes a throwaway certificate for a test application). Set `CHROMIUM_PATH` if the binary is outside /usr/bin/chromium. The check starts an isolated temporary vault and requires the configured broker port to be free. It exercises login, a sealed provider credential, issuance of a scoped grant, mobile search and source download.
+After a production build, in the project root on a development or gate machine, as an ordinary account (no sudo), run `npm run test:browser` with Chromium installed and `openssl` on PATH (it makes a throwaway certificate for a test application). Set `CHROMIUM_PATH` if the binary is outside /usr/bin/chromium. The check starts an isolated temporary vault and requires the configured broker port to be free. It exercises login, a sealed provider credential, issuance of a scoped grant, a grant bundle from submission to stop and refusal, mobile search and source download.
 
 ## Integration workflows
 
@@ -275,6 +275,25 @@ openpassword whoami
 While pair waits, a human opens Agent access, chooses Give access, matches the displayed request ID, agent and host, then selects the connection, operations and expiry. Refresh the page for new requests. Repeat for each agent. Pass the same three environment settings to the CLI's MCP process. Use separate OS accounts for mutually untrusted agents. Profile names select token records within one account. Another process running under the same UID can read them. Use openpassword forget to clear an obsolete local profile and use the web console to revoke its grant. Revoke an enrolled host before replacing a lost key or re-enrolling that machine. Host credentials identify a service installation; a copied private key can impersonate it. Hardware-backed attestation is outside this implementation.
 
 Host proofs bind the broker origin, verb, path and query, authorization header and body digest to an Ed25519 signature with a timestamp and single-use nonce. The broker checks the agent grant and current host status on authorized calls. Keep clocks synchronized. Previously accepted provider calls can finish after revocation. The CLI and its MCP server produce these proofs. Raw bearer-only model clients cannot call a host-required workspace directly.
+
+To ask for many grants at once and have the owner approve them on one page, use [grant bundles](grant-bundles.md).
+
+## Use an OpenAI SDK with a host-bound grant
+
+A stock SDK cannot add a host proof. `openpassword host proxy` runs a loopback address that adds one: point the SDK's base address at it and give it, as its API key, the key the proxy writes when it starts (a new one each run, in a file only that account can read; the path is printed, and `OPENPASSWORD_PROXY_KEY_FILE` chooses it). It serves one grant profile, the one named by `OPENPASSWORD_AGENT`; start one process for each profile.
+
+**Run as:** the agent's OS account, with access to the signing socket · **Where:** the agent host · **sudo:** no
+
+```sh
+export OPENPASSWORD_BROKER=https://your-console.example
+export OPENPASSWORD_HOST_SOCKET=/run/openpassword-host/bridge.sock
+export OPENPASSWORD_AGENT=codex-project-a
+openpassword host proxy 4180   # prints http://127.0.0.1:4180/v1 and keeps running
+```
+
+Without a port it takes a free one and prints it. It listens on 127.0.0.1 only and serves `POST /v1/chat/completions`, `POST /v1/embeddings` and `GET /v1/models`; anything else is 404. It drops the caller's `Authorization` and OpenPassword headers, adds the profile's access token and a fresh proof, renews the token itself, sends the body bytes unchanged, forwards `Idempotency-Key`, and returns the broker's status, content type and reply, streamed replies as they arrive. It refuses bodies over 1 MiB, any `Host` other than its own loopback address, and any request with an `Origin` header. It prints no body or token. A host proof covers the body as the broker parses it, not its spacing.
+
+**Whoever holds the proxy's key and can reach its port can use the grant,** within its limits. A request without the key is refused before anything is sent. Where workers must not share grants, give each only its own proxy's key, in a sandbox that cannot read the others. An SDK that retries by itself makes a new call, and a new charge, unless it sends an `Idempotency-Key`; turn automatic retries off for model calls where that matters.
 
 ## Personal private vault
 
