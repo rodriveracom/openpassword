@@ -23,7 +23,12 @@ export function consumption(db: DatabaseSync, transport: typeof fetch, writable 
     operation TEXT NOT NULL,execution TEXT,model TEXT,status INTEGER,outcome TEXT NOT NULL,input_tokens INTEGER,output_tokens INTEGER);
     CREATE INDEX IF NOT EXISTS consumption_window ON consumption_events(tenant,started);
     CREATE INDEX IF NOT EXISTS consumption_seat_window ON consumption_events(tenant,profile,started);
-    CREATE UNIQUE INDEX IF NOT EXISTS consumption_execution ON consumption_events(execution) WHERE execution IS NOT NULL;`)
+    CREATE UNIQUE INDEX IF NOT EXISTS consumption_execution ON consumption_events(execution) WHERE execution IS NOT NULL;
+    CREATE TABLE IF NOT EXISTS call_limits(execution TEXT PRIMARY KEY,tokens INTEGER NOT NULL);`)
+  // A call whose length limit the broker added says so wherever the call is recorded.
+  const limitText = 'limit added by OpenPassword: '
+  const addLimit = db.prepare('INSERT INTO call_limits VALUES(?,?)')
+  const findLimit = db.prepare('SELECT tokens FROM call_limits WHERE execution=?')
   const context = new AsyncLocalStorage<{ attribution?: Attribution }>()
   const insert = db.prepare(
     "INSERT INTO consumption_events(started,tenant,conn,label,provider,revision,profile,seat,seat_label,operation,execution,model,outcome) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,'unresolved')",
@@ -105,7 +110,9 @@ export function consumption(db: DatabaseSync, transport: typeof fetch, writable 
       .all(...args)
     const events = db
       .prepare(
-        'SELECT e.*,e.seat AS grant_id,e.seat_label AS agent_label,c.charged AS cost_micro_usd,c.state AS cost_state' +
+        "SELECT e.*,e.seat AS grant_id,e.seat_label AS agent_label,c.charged AS cost_micro_usd,c.state AS cost_state,(SELECT '" +
+          limitText +
+          "'||tokens FROM call_limits WHERE execution=e.execution) AS limit_note" +
           from +
           (q.before ? ' AND e.id<?' : '') +
           ' ORDER BY e.id DESC LIMIT 101',
@@ -120,6 +127,14 @@ export function consumption(db: DatabaseSync, transport: typeof fetch, writable 
   return {
     send,
     report,
+    limitAdded(execution: string, tokens: number) {
+      addLimit.run(execution, tokens)
+    },
+    // What to append to a record of this call: nothing for a call that stated its own limit.
+    limitNote(execution: string) {
+      const row = findLimit.get(execution)
+      return row ? ' · ' + limitText + row.tokens : ''
+    },
     scope: (next: () => void) => context.run({}, next),
     attribute(a: Attribution) {
       const ctx = context.getStore()

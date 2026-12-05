@@ -50,6 +50,23 @@ export async function checkWorkspace(page: Page) {
   }
 }
 
+// The grant bundle page with its folded parts opened: fields marked, no commands, and on a phone the wide table scrolls
+// inside the page rather than moving it.
+export async function checkBundle(page: Page, name: string) {
+  const bundle = page.locator('.bundle')
+  await bundle.waitFor()
+  await bundle.locator('details').evaluateAll((all) => {
+    for (const one of all) (one as HTMLDetailsElement).open = true
+  })
+  await check(page.locator('.canvas'), name, false)
+  await captureBoth(page, name)
+  const size = page.viewportSize()
+  await page.setViewportSize({ width: 390, height: 844 })
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), name)
+  await captureBoth(page, name + '-phone')
+  if (size) await page.setViewportSize(size)
+}
+
 async function check(scope: Locator, name: string, command: boolean) {
   await scope.waitFor()
   const unmarked = await scope

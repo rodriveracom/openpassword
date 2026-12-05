@@ -19,6 +19,7 @@ type Event = {
   label: string
   operation: string
   model: string | null
+  limit_note: string | null
   outcome: string
   status: number | null
   cost_micro_usd: number | null
@@ -139,6 +140,7 @@ export function Consumption({ request }: { request: (path: string) => Promise<Re
                     <small>
                       {e.outcome.replaceAll('_', ' ')} {e.status ?? ''}
                     </small>
+                    {e.limit_note && <small>{e.limit_note}</small>}
                   </div>
                   {e.cost_micro_usd === null ? 'Unpriced' : usd(e.cost_micro_usd)}
                 </article>

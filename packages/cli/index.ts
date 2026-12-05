@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { enroll, serveHost, proof } from './host.js'
 import { OpenPassword, type DeviceTokens } from '@openpassword/client'
-import { mkdirSync, existsSync, readFileSync, unlinkSync } from 'node:fs'
+import { mkdirSync, existsSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
 import { createInterface } from 'node:readline/promises'
 import { createHash, createHmac, randomBytes } from 'node:crypto'
 import { spawnSync } from 'node:child_process'
@@ -74,6 +74,44 @@ async function tokens(revoke = false) {
     }
     return current
   })
+}
+// Waits for the owner to decide on the bundle line behind this code, then keeps the grant's tokens for this profile.
+async function collectGrant(client: OpenPassword) {
+  if (process.stdin.isTTY) throw Error('Usage: openpassword bundle collect < line-001.code')
+  let code = ''
+  for await (const part of process.stdin) {
+    if (part.length + code.length > 100) throw Error('Invalid code file')
+    code += part.toString('ascii')
+  }
+  code = code.trim()
+  if (!/^[A-Za-z0-9_-]{43}$/.test(code)) throw Error('Invalid code file')
+  if (await identity(async (existing) => !!existing, true))
+    throw Error(
+      'Agent profile already paired. Choose a different OPENPASSWORD_AGENT or revoke the existing grant first.',
+    )
+  console.error('Waiting for the owner’s approval')
+  // A bundle waits at most a day. The broker says when this one has ended.
+  const until = Date.now() + 86400000
+  while (Date.now() < until) {
+    let wait = 5000
+    try {
+      const pair = await client.redeem(code)
+      await identity(async (previous, save) => {
+        if (previous) throw Error('Profile already paired; choose a dedicated OPENPASSWORD_AGENT')
+        save(pair)
+      })
+      console.log('Grant collected')
+      return
+    } catch (error) {
+      const status = (error as { status?: number }).status
+      if (status === 400) throw Error('This request expired or was refused. Nothing was collected.')
+      if (status === 429) wait = 10000 + Math.random() * 3000
+      else if (!(status === 428 || (status && status >= 500) || error instanceof TypeError))
+        throw error
+    }
+    await new Promise((done) => setTimeout(done, wait))
+  }
+  throw Error('This request expired. Nothing was collected.')
 }
 async function main() {
   if (cmd === 'vault-deposit') {
@@ -189,6 +227,56 @@ async function main() {
     serveHost(client.origin, process.env.OPENPASSWORD_HOST_SOCKET)
     return
   }
+  if (cmd === 'host' && args[0] === 'proxy' && args.length <= 2) {
+    const port = Number(args[1] ?? 0)
+    if ((args[1] !== undefined && !/^\d{1,5}$/.test(args[1])) || port > 65535)
+      throw Error('Usage: openpassword host proxy [PORT]')
+    if (!process.env.OPENPASSWORD_HOST_SOCKET)
+      throw Error('Set OPENPASSWORD_HOST_SOCKET to the host signing bridge socket')
+    // Refused here, before anything listens, when this profile holds no grant.
+    await tokens()
+    // One renewal at a time in this process, before the lock shared with other processes is taken.
+    let pending: Promise<string> | undefined
+    // A new key each run, in a file only this account can read. Whoever is to use the grant is given that file.
+    const profile = process.env.OPENPASSWORD_AGENT?.trim() ?? ''
+    const keyFile =
+      process.env.OPENPASSWORD_PROXY_KEY_FILE ||
+      join(
+        dir,
+        'proxy-' +
+          createHash('sha256').update(JSON.stringify([client.origin, profile])).digest('hex').slice(0, 16) +
+          '.key',
+      )
+    const key = 'opx_' + randomBytes(32).toString('base64url')
+    mkdirSync(dir, { recursive: true, mode: 0o700 })
+    rmSync(keyFile, { force: true })
+    writeFileSync(keyFile, key + '\n', { mode: 0o600, flag: 'wx' })
+    console.error('API key for this proxy is in ' + keyFile)
+    const { serveProxy } = await import('./proxy.js')
+    serveProxy(client.origin, port, key, () => {
+      pending ??= tokens()
+        .then((t) => t.access_token)
+        .finally(() => {
+          pending = undefined
+        })
+      return pending
+    })
+    return
+  }
+  if (cmd === 'bundle') {
+    if (args[0] === 'submit' && (args.length === 2 || args.length === 3)) {
+      const { submitBundle } = await import('./bundle.js')
+      await submitBundle(client, args[1], args[2] ?? args[1] + '.codes')
+      return
+    }
+    if (args[0] === 'collect' && args.length === 1) {
+      await collectGrant(client)
+      return
+    }
+    throw Error(
+      'Usage: openpassword bundle submit FILE.json [NEW_DIRECTORY] | bundle collect < line-001.code',
+    )
+  }
   if (cmd === 'mcp') {
     const { serve } = await import('./mcp.js')
     // Serialize refreshes in this process before acquiring the cross-process SQLite lock.
@@ -292,7 +380,7 @@ async function main() {
     ].includes(cmd)
   )
     throw Error(
-      'Usage: openpassword vault-deposit < receipt | harness list | harness prepare TARGET NEW_DIRECTORY [--standalone] | operation OPERATION_ID REQUEST_KEY | invoke-json | host connect | host serve | host status | setup-code | connect | whoami | activity | watch | capabilities | models | chat MODEL MAX_TOKENS KEY < prompt.txt | pair [name] | mcp | connections | invoke CONNECTION OPERATION KEY JSON | artifact ID [SHA256] | revoke',
+      'Usage: openpassword vault-deposit < receipt | harness list | harness prepare TARGET NEW_DIRECTORY [--standalone] | operation OPERATION_ID REQUEST_KEY | invoke-json | host connect | host serve | host status | host proxy [PORT] | bundle submit FILE.json [NEW_DIRECTORY] | bundle collect < code | setup-code | connect | whoami | activity | watch | capabilities | models | chat MODEL MAX_TOKENS KEY < prompt.txt | pair [name] | mcp | connections | invoke CONNECTION OPERATION KEY JSON | artifact ID [SHA256] | revoke',
     )
   if (cmd === 'watch') {
     let cursor: number | undefined = args.length ? Number(args[0]) : undefined

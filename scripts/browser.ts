@@ -1,4 +1,5 @@
 import { companyDemo, capture } from './company-demo.ts'
+import { checkBundles } from './bundle-check.ts'
 import { captureBoth, checkDialog, checkGoogleSetup, checkScreen, checkWorkspace } from './first-run-check.ts'
 import { newVaultKey, encryptPrivate, importVaultKey } from '../app/private-crypto.ts'
 import { chromium } from 'playwright-core'
@@ -429,6 +430,20 @@ try {
         data: { active: true },
       })
       assert.equal(activated.status(), 200)
+      await p.reload()
+      const appList = p.getByRole('heading', { name: 'Identity applications' }).locator('..')
+      const applicationRow = appList.locator('article').filter({ hasText: 'Synthetic application' })
+      const details = applicationRow.getByRole('button', { name: 'View details' })
+      await details.click()
+      const fields = p.locator('.application-details-fields')
+      await fields.getByText(callback, { exact: true }).waitFor()
+      await fields.getByText('Active', { exact: true }).waitFor()
+      assert.equal(await fields.getByText(applicationId, { exact: true }).count(), 1)
+      assert.equal(await fields.getByText('app.example.com', { exact: true }).count(), 1)
+      await fields.scrollIntoViewIfNeeded()
+      await captureBoth(p, 'application-details', false)
+      await applicationRow.getByRole('button', { name: 'Hide details' }).click()
+      assert.equal(await fields.count(), 0)
       // One click, no name and no password.
       await p.getByRole('button', { name: 'Set up fingerprint' }).click()
       await p.getByRole('button', { name: /^Remove fingerprint on / }).waitFor()
@@ -475,6 +490,8 @@ try {
       await checkScreen(p, 'sign-in-fingerprint')
       await p.getByRole('button', { name: 'Sign in with fingerprint' }).click()
       await p.getByRole('button', { name: 'Lock workspace' }).waitFor()
+      // The host connected above asks for several grants; one page, and the fingerprint set up above approves them.
+      await checkBundles(p, origin, dir)
       // Consent in a real browser: passkey approval, form post, and the redirect to the other origin.
       const verifier = 'v'.repeat(43),
         state = 's'.repeat(43)
