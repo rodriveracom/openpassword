@@ -35,7 +35,7 @@ OpenPassword is a self-hosted credential manager and model router. Your provider
 
 ## Quick start
 
-From the root of a cloned or extracted copy of this project, with **Node.js 24 LTS**, **npm**, **Make** and **Go 1.25 or later** installed. `make setup` downloads the two engines' sources from the Go module proxy, so it needs network access (or a module cache that already holds them):
+From the root of a cloned or extracted copy of this project, with **Node.js 24 LTS**, **npm**, **Make** and **Go 1.25 or later** installed. `make setup` downloads the two engines' sources from the Go module proxy, so it needs network access (or a module cache that already holds them). `make doctor` checks these tools first and installs nothing:
 
 **Run as:** your own account · **Where:** the project root on your computer; leave `make dev` running · **sudo:** no
 

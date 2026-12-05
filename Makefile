@@ -1,5 +1,6 @@
-.PHONY: help setup dev verify acceptance conformance build start package checksum backup-test backup-age-test backup-age-systemd-test
+.PHONY: help doctor setup dev verify acceptance conformance build start package checksum backup-test backup-age-test backup-age-systemd-test
 help:
+	@echo "make doctor    Check the tools this project needs; installs nothing"
 	@echo "make setup     Install dependencies and compile the public packages"
 	@echo "make dev       Start the local console and broker"
 	@echo "make verify    Compile packages, check types, run tests and build Next.js"
@@ -12,6 +13,8 @@ help:
 	@echo "make backup-test  Test the backup and restore scripts (Linux, needs borg)"
 	@echo "make backup-age-test  Test the operator-held-key encrypted backup (Linux, needs age)"
 	@echo "make backup-age-systemd-test  Test its root and systemd path (root, staging host, needs age)"
+doctor:
+	@sh scripts/doctor.sh
 setup:
 	sh scripts/build-engines.sh
 	npm ci
