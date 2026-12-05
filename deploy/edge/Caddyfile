@@ -1,0 +1,17 @@
+# OpenPassword behind Caddy. Replace vault.example.com with your console's host name, and set the broker's
+# OPENPASSWORD_WEB_ORIGIN to the same https origin. See README.md in this folder.
+{
+	admin off
+}
+
+vault.example.com {
+	# For a private network only, uncomment and give the address of that network's interface. A host that is not
+	# reachable from the internet then needs its own certificate (a `tls` line) or a DNS challenge.
+	# bind 192.0.2.10
+
+	header -Server
+	# Tells browsers to use HTTPS only for this name. Remove it if you might serve this name over plain HTTP.
+	header Strict-Transport-Security "max-age=31536000"
+	# The console. It forwards the broker's paths to the broker itself, so the broker needs no site of its own.
+	reverse_proxy 127.0.0.1:3000
+}

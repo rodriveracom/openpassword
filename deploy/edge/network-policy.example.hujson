@@ -1,0 +1,24 @@
+// Example Tailscale policy fragment for a private installation. The tag names are examples.
+//
+// Merging this does NOT restrict anything by itself. A new tailnet starts with a rule that allows everything, and
+// "grants" and "acls" rules only ever add access. Remove or narrow every rule that already reaches the tagged host,
+// then confirm the result with the "tests" below and from real machines. See README.md in this folder.
+{
+	"tagOwners": {
+		"tag:openpassword": ["autogroup:admin"],
+		"tag:openpassword-client": ["autogroup:admin"],
+		// Stands for any machine that must not reach the installation.
+		"tag:openpassword-unrelated": ["autogroup:admin"],
+	},
+	"grants": [
+		// Tagged clients reach the installation, on HTTPS only.
+		{ "src": ["tag:openpassword-client"], "dst": ["tag:openpassword"], "ip": ["tcp:443"] },
+		// Administration.
+		{ "src": ["autogroup:admin"], "dst": ["tag:openpassword"], "ip": ["tcp:22", "tcp:443"] },
+	],
+	// Tailscale refuses to save a policy whose tests fail, so a broad rule left in place shows up here.
+	"tests": [
+		{ "src": "tag:openpassword-client", "accept": ["tag:openpassword:443"], "deny": ["tag:openpassword:22"] },
+		{ "src": "tag:openpassword-unrelated", "deny": ["tag:openpassword:22", "tag:openpassword:443"] },
+	],
+}

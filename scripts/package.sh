@@ -104,6 +104,16 @@ done
 
 # 2. Stage an explicit runtime payload.
 payload=(engine-bin SECURITY.md package.json package-lock.json tsconfig.json next.config.ts next-env.d.ts LICENSE README.md CHANGELOG.md PARITY.md app brand registry deploy docs public server packages .next node_modules)
+# Whatever is tracked and shipped must also be in the corresponding-source archive.
+# Read the list first, so that a failing git stops the packaging. Build output is not tracked and so not listed.
+shipped=$(git -C "$root" ls-tree -r --name-only "$commit" -- "${payload[@]}")
+[ -n "$shipped" ] || { echo "package: no tracked payload files found" >&2; exit 1; }
+while IFS= read -r f; do
+  if ! grep -qxF -- "$f" <<<"$source_listing"; then
+    echo "package: $f ships but is missing from the corresponding-source archive" >&2
+    exit 1
+  fi
+done <<<"$shipped"
 for p in "${payload[@]}"; do [ -e "$build/$p" ] || { echo "package: missing $p in the build" >&2; exit 1; }; done
 tar -C "$build" --exclude=.next/cache --exclude=.next/trace --exclude='.next/trace-*' --exclude=.next/diagnostics --exclude='.env*' --exclude='packages/*/node_modules' -cf - "${payload[@]}" | tar -xf - -C "$out/stage"
 rm -rf "$out/stage/.next/cache" "$out/stage/.next/diagnostics" "$out/stage/.next/trace" "$out/stage"/.next/trace-*
