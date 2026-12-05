@@ -1,0 +1,384 @@
+{
+  "steps": [
+    {
+      "op": "connector_setup",
+      "setup": {
+        "now": "2026-01-01T12:00:00Z",
+        "configured_sender": "whatsapp:+12025550100",
+        "account_id": "ACaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "operations": [
+          "twilio.inbound_list"
+        ]
+      }
+    },
+    {
+      "op": "connector_call",
+      "operation": "twilio.inbound_list",
+      "arguments": {
+        "limit": 1
+      },
+      "provider_responses": [
+        {
+          "status": 200,
+          "body": {
+            "messages": [
+              {
+                "sid": "SM00000000000000000000000000000005",
+                "direction": "inbound",
+                "date_sent": "Thu, 01 Jan 2026 11:57:01 +0000",
+                "from": "whatsapp:+12025550101",
+                "to": "whatsapp:+12025550100",
+                "body": "message 5",
+                "status": "delivered",
+                "num_media": "1"
+              },
+              {
+                "sid": "SM00000000000000000000000000000003",
+                "direction": "inbound",
+                "date_sent": "Thu, 01 Jan 2026 11:57:00 +0000",
+                "from": "whatsapp:+12025550101",
+                "to": "whatsapp:+12025550100",
+                "body": "message 3",
+                "status": "delivered",
+                "num_media": "1"
+              },
+              {
+                "sid": "SM00000000000000000000000000000002",
+                "direction": "inbound",
+                "date_sent": "Thu, 01 Jan 2026 11:57:00 +0000",
+                "from": "whatsapp:+12025550101",
+                "to": "whatsapp:+12025550100",
+                "body": "message 2",
+                "status": "delivered",
+                "num_media": "1"
+              }
+            ],
+            "next_page_uri": null
+          }
+        }
+      ],
+      "expect": {
+        "status": 200,
+        "result": {
+          "messages": [
+            {
+              "message_sid": "SM00000000000000000000000000000002",
+              "from": "whatsapp:+12025550101",
+              "to": "whatsapp:+12025550100",
+              "date_sent": "2026-01-01T11:57:00Z",
+              "num_media": 1,
+              "body": "message 2"
+            }
+          ],
+          "next_after": {
+            "date_sent": "2026-01-01T11:57:00Z",
+            "sid": "SM00000000000000000000000000000002",
+            "seen_sids": [
+              "SM00000000000000000000000000000002"
+            ]
+          },
+          "complete": false
+        },
+        "provider_requests": [
+          {
+            "method": "GET",
+            "path": "/2010-04-01/Accounts/ACaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/Messages.json",
+            "query": {
+              "PageSize": "100",
+              "To": "whatsapp:+12025550100",
+              "DateSent>": "2026-01-01"
+            }
+          }
+        ]
+      },
+      "save": {
+        "first": "result.next_after"
+      }
+    },
+    {
+      "op": "connector_call",
+      "operation": "twilio.inbound_list",
+      "arguments": {
+        "limit": 1,
+        "after": "$first"
+      },
+      "provider_responses": [
+        {
+          "status": 200,
+          "body": {
+            "messages": [
+              {
+                "sid": "SM00000000000000000000000000000005",
+                "direction": "inbound",
+                "date_sent": "Thu, 01 Jan 2026 11:57:01 +0000",
+                "from": "whatsapp:+12025550101",
+                "to": "whatsapp:+12025550100",
+                "body": "message 5",
+                "status": "delivered",
+                "num_media": "1"
+              },
+              {
+                "sid": "SM00000000000000000000000000000003",
+                "direction": "inbound",
+                "date_sent": "Thu, 01 Jan 2026 11:57:00 +0000",
+                "from": "whatsapp:+12025550101",
+                "to": "whatsapp:+12025550100",
+                "body": "message 3",
+                "status": "delivered",
+                "num_media": "1"
+              },
+              {
+                "sid": "SM00000000000000000000000000000002",
+                "direction": "inbound",
+                "date_sent": "Thu, 01 Jan 2026 11:57:00 +0000",
+                "from": "whatsapp:+12025550101",
+                "to": "whatsapp:+12025550100",
+                "body": "message 2",
+                "status": "delivered",
+                "num_media": "1"
+              },
+              {
+                "sid": "SM00000000000000000000000000000001",
+                "direction": "inbound",
+                "date_sent": "Thu, 01 Jan 2026 11:57:00 +0000",
+                "from": "whatsapp:+12025550101",
+                "to": "whatsapp:+12025550100",
+                "body": "message 1",
+                "status": "delivered",
+                "num_media": "1"
+              }
+            ],
+            "next_page_uri": null
+          }
+        }
+      ],
+      "expect": {
+        "status": 200,
+        "result": {
+          "messages": [
+            {
+              "message_sid": "SM00000000000000000000000000000001",
+              "from": "whatsapp:+12025550101",
+              "to": "whatsapp:+12025550100",
+              "date_sent": "2026-01-01T11:57:00Z",
+              "num_media": 1,
+              "body": "message 1"
+            }
+          ],
+          "next_after": {
+            "date_sent": "2026-01-01T11:57:00Z",
+            "sid": "SM00000000000000000000000000000001",
+            "seen_sids": [
+              "SM00000000000000000000000000000001",
+              "SM00000000000000000000000000000002"
+            ]
+          },
+          "complete": false
+        },
+        "provider_requests": [
+          {
+            "method": "GET",
+            "path": "/2010-04-01/Accounts/ACaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/Messages.json",
+            "query": {
+              "PageSize": "100",
+              "To": "whatsapp:+12025550100",
+              "DateSent>": "2026-01-01"
+            }
+          }
+        ]
+      },
+      "save": {
+        "second": "result.next_after"
+      }
+    },
+    {
+      "op": "connector_call",
+      "operation": "twilio.inbound_list",
+      "arguments": {
+        "limit": 1,
+        "after": "$second"
+      },
+      "provider_responses": [
+        {
+          "status": 200,
+          "body": {
+            "messages": [
+              {
+                "sid": "SM00000000000000000000000000000005",
+                "direction": "inbound",
+                "date_sent": "Thu, 01 Jan 2026 11:57:01 +0000",
+                "from": "whatsapp:+12025550101",
+                "to": "whatsapp:+12025550100",
+                "body": "message 5",
+                "status": "delivered",
+                "num_media": "1"
+              },
+              {
+                "sid": "SM00000000000000000000000000000003",
+                "direction": "inbound",
+                "date_sent": "Thu, 01 Jan 2026 11:57:00 +0000",
+                "from": "whatsapp:+12025550101",
+                "to": "whatsapp:+12025550100",
+                "body": "message 3",
+                "status": "delivered",
+                "num_media": "1"
+              },
+              {
+                "sid": "SM00000000000000000000000000000002",
+                "direction": "inbound",
+                "date_sent": "Thu, 01 Jan 2026 11:57:00 +0000",
+                "from": "whatsapp:+12025550101",
+                "to": "whatsapp:+12025550100",
+                "body": "message 2",
+                "status": "delivered",
+                "num_media": "1"
+              },
+              {
+                "sid": "SM00000000000000000000000000000001",
+                "direction": "inbound",
+                "date_sent": "Thu, 01 Jan 2026 11:57:00 +0000",
+                "from": "whatsapp:+12025550101",
+                "to": "whatsapp:+12025550100",
+                "body": "message 1",
+                "status": "delivered",
+                "num_media": "1"
+              }
+            ],
+            "next_page_uri": null
+          }
+        }
+      ],
+      "expect": {
+        "status": 200,
+        "result": {
+          "messages": [
+            {
+              "message_sid": "SM00000000000000000000000000000003",
+              "from": "whatsapp:+12025550101",
+              "to": "whatsapp:+12025550100",
+              "date_sent": "2026-01-01T11:57:00Z",
+              "num_media": 1,
+              "body": "message 3"
+            }
+          ],
+          "next_after": {
+            "date_sent": "2026-01-01T11:57:00Z",
+            "sid": "SM00000000000000000000000000000003",
+            "seen_sids": [
+              "SM00000000000000000000000000000001",
+              "SM00000000000000000000000000000002",
+              "SM00000000000000000000000000000003"
+            ]
+          },
+          "complete": false
+        },
+        "provider_requests": [
+          {
+            "method": "GET",
+            "path": "/2010-04-01/Accounts/ACaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/Messages.json",
+            "query": {
+              "PageSize": "100",
+              "To": "whatsapp:+12025550100",
+              "DateSent>": "2026-01-01"
+            }
+          }
+        ]
+      },
+      "save": {
+        "third": "result.next_after"
+      }
+    },
+    {
+      "op": "connector_call",
+      "operation": "twilio.inbound_list",
+      "arguments": {
+        "limit": 1,
+        "after": "$third"
+      },
+      "provider_responses": [
+        {
+          "status": 200,
+          "body": {
+            "messages": [
+              {
+                "sid": "SM00000000000000000000000000000005",
+                "direction": "inbound",
+                "date_sent": "Thu, 01 Jan 2026 11:57:01 +0000",
+                "from": "whatsapp:+12025550101",
+                "to": "whatsapp:+12025550100",
+                "body": "message 5",
+                "status": "delivered",
+                "num_media": "1"
+              },
+              {
+                "sid": "SM00000000000000000000000000000003",
+                "direction": "inbound",
+                "date_sent": "Thu, 01 Jan 2026 11:57:00 +0000",
+                "from": "whatsapp:+12025550101",
+                "to": "whatsapp:+12025550100",
+                "body": "message 3",
+                "status": "delivered",
+                "num_media": "1"
+              },
+              {
+                "sid": "SM00000000000000000000000000000002",
+                "direction": "inbound",
+                "date_sent": "Thu, 01 Jan 2026 11:57:00 +0000",
+                "from": "whatsapp:+12025550101",
+                "to": "whatsapp:+12025550100",
+                "body": "message 2",
+                "status": "delivered",
+                "num_media": "1"
+              },
+              {
+                "sid": "SM00000000000000000000000000000001",
+                "direction": "inbound",
+                "date_sent": "Thu, 01 Jan 2026 11:57:00 +0000",
+                "from": "whatsapp:+12025550101",
+                "to": "whatsapp:+12025550100",
+                "body": "message 1",
+                "status": "delivered",
+                "num_media": "1"
+              }
+            ],
+            "next_page_uri": null
+          }
+        }
+      ],
+      "expect": {
+        "status": 200,
+        "result": {
+          "messages": [
+            {
+              "message_sid": "SM00000000000000000000000000000005",
+              "from": "whatsapp:+12025550101",
+              "to": "whatsapp:+12025550100",
+              "date_sent": "2026-01-01T11:57:01Z",
+              "num_media": 1,
+              "body": "message 5"
+            }
+          ],
+          "next_after": {
+            "date_sent": "2026-01-01T11:57:01Z",
+            "sid": "SM00000000000000000000000000000005"
+          },
+          "complete": true
+        },
+        "provider_requests": [
+          {
+            "method": "GET",
+            "path": "/2010-04-01/Accounts/ACaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/Messages.json",
+            "query": {
+              "PageSize": "100",
+              "To": "whatsapp:+12025550100",
+              "DateSent>": "2026-01-01"
+            }
+          }
+        ]
+      },
+      "save": {
+        "fourth": "result.next_after"
+      }
+    }
+  ]
+}

@@ -1,3 +1,4 @@
+import { telegramRead, twilioReads } from './connector-reads.js'
 import { loopEffects, loopsDraftBody } from './loops-draft.js'
 import { revolutQuery, expenseQuery, labelQuery } from './revolut.js'
 export { checkContactEmail } from './contact-email.js'
@@ -129,6 +130,7 @@ export const providers: Record<string, Provider> = {
     'Messaging',
     'https://api.telegram.org',
     action('telegram.bot.get', '/bot~token/getMe'),
+    action(telegramRead, '/bot~token/getUpdates', 'after limit'),
     action('telegram.updates', '/bot~token/getUpdates', 'offset limit'),
     action(
       'telegram.send',
@@ -151,6 +153,15 @@ export const providers: Record<string, Provider> = {
     'Twilio / WhatsApp',
     'Messaging',
     'https://api.twilio.com',
+    ...twilioReads.map((id) =>
+      id.endsWith('_get')
+        ? action(id, '/2010-04-01/Accounts/~account/Messages/{message_sid}.json')
+        : action(
+            id,
+            '/2010-04-01/Accounts/~account/Messages.json',
+            id === 'twilio.inbound_list' ? 'after limit sender' : 'to since limit',
+          ),
+    ),
     action('twilio.messages.list', '/2010-04-01/Accounts/~account/Messages.json', 'PageSize'),
     action(
       'twilio.messages.send',

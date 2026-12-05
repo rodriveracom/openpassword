@@ -1,0 +1,34 @@
+{
+  "steps": [
+    {
+      "op": "connector_setup",
+      "setup": {
+        "allowed_chat_ids": [],
+        "operations": [
+          "telegram.updates.read"
+        ]
+      }
+    },
+    {
+      "operation": "telegram.updates.read",
+      "arguments": {},
+      "provider_responses": [],
+      "expect": {
+        "refusal": "telegram_chat_not_allowed",
+        "status": 200,
+        "provider_requests": []
+      },
+      "op": "connector_call"
+    },
+    {
+      "op": "connector_call",
+      "operation": "telegram.updates",
+      "arguments": {},
+      "provider_responses": [],
+      "expect": {
+        "status": 403,
+        "provider_requests": []
+      }
+    }
+  ]
+}

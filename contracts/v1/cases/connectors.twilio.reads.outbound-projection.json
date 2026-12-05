@@ -1,0 +1,182 @@
+{
+  "steps": [
+    {
+      "op": "connector_setup",
+      "setup": {
+        "now": "2026-01-01T12:00:00Z",
+        "configured_sender": "whatsapp:+12025550100",
+        "account_id": "ACaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "operations": [
+          "twilio.outbound_get",
+          "twilio.outbound_list"
+        ]
+      }
+    },
+    {
+      "operation": "twilio.outbound_list",
+      "arguments": {
+        "to": "whatsapp:+12025550101",
+        "since": "2026-01-01T11:58:00Z"
+      },
+      "provider_responses": [
+        {
+          "status": 200,
+          "body": {
+            "messages": [
+              {
+                "sid": "SM00000000000000000000000000000007",
+                "direction": "outbound-api",
+                "date_sent": "Thu, 01 Jan 2026 11:59:30 +0000",
+                "from": "whatsapp:+12025550100",
+                "to": "whatsapp:+12025550102",
+                "body": "foreign text",
+                "status": "delivered"
+              },
+              {
+                "sid": "SM00000000000000000000000000000006",
+                "direction": "outbound-api",
+                "date_sent": "Thu, 01 Jan 2026 11:59:00 +0000",
+                "from": "whatsapp:+12025550100",
+                "to": "whatsapp:+12025550101",
+                "body": "sent text",
+                "status": "delivered"
+              }
+            ],
+            "next_page_uri": null
+          }
+        }
+      ],
+      "expect": {
+        "result": {
+          "messages": [
+            {
+              "message_sid": "SM00000000000000000000000000000006",
+              "to": "whatsapp:+12025550101",
+              "date_sent": "2026-01-01T11:59:00Z",
+              "status": "delivered",
+              "body_sha256": "0740546335d91903d765e7b44c6c92da138cde2301df03644eb03be5dfe34b0c"
+            }
+          ],
+          "complete": true
+        },
+        "status": 200,
+        "provider_requests": [
+          {
+            "method": "GET",
+            "path": "/2010-04-01/Accounts/ACaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/Messages.json",
+            "query": {
+              "PageSize": "100",
+              "To": "whatsapp:+12025550101",
+              "DateSent>": "2026-01-01"
+            }
+          }
+        ]
+      },
+      "op": "connector_call"
+    },
+    {
+      "operation": "twilio.outbound_get",
+      "arguments": {
+        "message_sid": "SM00000000000000000000000000000006"
+      },
+      "provider_responses": [
+        {
+          "status": 200,
+          "body": {
+            "sid": "SM00000000000000000000000000000006",
+            "direction": "outbound-api",
+            "date_sent": "Thu, 01 Jan 2026 11:59:00 +0000",
+            "from": "whatsapp:+12025550100",
+            "to": "whatsapp:+12025550101",
+            "body": "sent text",
+            "status": "delivered"
+          }
+        }
+      ],
+      "expect": {
+        "result": {
+          "exists": true,
+          "message_sid": "SM00000000000000000000000000000006",
+          "to": "whatsapp:+12025550101",
+          "date_sent": "2026-01-01T11:59:00Z",
+          "status": "delivered",
+          "body_sha256": "0740546335d91903d765e7b44c6c92da138cde2301df03644eb03be5dfe34b0c"
+        },
+        "status": 200,
+        "provider_requests": [
+          {
+            "method": "GET",
+            "path": "/2010-04-01/Accounts/ACaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/Messages/SM00000000000000000000000000000006.json"
+          }
+        ]
+      },
+      "op": "connector_call"
+    },
+    {
+      "operation": "twilio.outbound_get",
+      "arguments": {
+        "message_sid": "SM00000000000000000000000000000005"
+      },
+      "provider_responses": [
+        {
+          "status": 200,
+          "body": {
+            "sid": "SM00000000000000000000000000000006",
+            "direction": "outbound-api",
+            "date_sent": "Thu, 01 Jan 2026 11:59:00 +0000",
+            "from": "whatsapp:+12025550100",
+            "to": "whatsapp:+12025550101",
+            "body": "sent text",
+            "status": "delivered"
+          }
+        }
+      ],
+      "expect": {
+        "result": {
+          "exists": false
+        },
+        "status": 200,
+        "provider_requests": [
+          {
+            "method": "GET",
+            "path": "/2010-04-01/Accounts/ACaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/Messages/SM00000000000000000000000000000005.json"
+          }
+        ]
+      },
+      "op": "connector_call"
+    },
+    {
+      "operation": "twilio.outbound_get",
+      "arguments": {
+        "message_sid": "SM00000000000000000000000000000006"
+      },
+      "provider_responses": [
+        {
+          "status": 200,
+          "body": {
+            "sid": "SM00000000000000000000000000000006",
+            "direction": "outbound-api",
+            "date_sent": "Thu, 01 Jan 2026 11:59:00 +0000",
+            "from": "whatsapp:+12025550109",
+            "to": "whatsapp:+12025550101",
+            "body": "sent text",
+            "status": "delivered"
+          }
+        }
+      ],
+      "expect": {
+        "result": {
+          "exists": false
+        },
+        "status": 200,
+        "provider_requests": [
+          {
+            "method": "GET",
+            "path": "/2010-04-01/Accounts/ACaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/Messages/SM00000000000000000000000000000006.json"
+          }
+        ]
+      },
+      "op": "connector_call"
+    }
+  ]
+}

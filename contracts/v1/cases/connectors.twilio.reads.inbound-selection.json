@@ -1,0 +1,210 @@
+{
+  "steps": [
+    {
+      "op": "connector_setup",
+      "setup": {
+        "now": "2026-01-01T12:00:00Z",
+        "configured_sender": "whatsapp:+12025550100",
+        "account_id": "ACaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "operations": [
+          "twilio.inbound_get",
+          "twilio.inbound_list"
+        ]
+      }
+    },
+    {
+      "operation": "twilio.inbound_list",
+      "arguments": {
+        "after": {
+          "date_sent": "2026-01-01T11:57:00Z",
+          "sid": "SM00000000000000000000000000000002"
+        },
+        "limit": 1
+      },
+      "provider_responses": [
+        {
+          "status": 200,
+          "body": {
+            "messages": [
+              {
+                "sid": "SM00000000000000000000000000000004",
+                "direction": "inbound",
+                "date_sent": "Thu, 01 Jan 2026 11:59:00 +0000",
+                "from": "whatsapp:+12025550101",
+                "to": "whatsapp:+12025550102",
+                "body": "unrelated",
+                "status": "delivered"
+              },
+              {
+                "sid": "SM00000000000000000000000000000003",
+                "direction": "inbound",
+                "date_sent": "Thu, 01 Jan 2026 11:44:59 +0000",
+                "from": "whatsapp:+12025550101",
+                "to": "whatsapp:+12025550100",
+                "body": "expired",
+                "status": "delivered"
+              },
+              {
+                "sid": "SM00000000000000000000000000000001",
+                "direction": "inbound",
+                "date_sent": "Thu, 01 Jan 2026 11:57:00 +0000",
+                "from": "whatsapp:+12025550101",
+                "to": "whatsapp:+12025550100",
+                "body": "confirm",
+                "status": "delivered",
+                "num_media": "1"
+              }
+            ],
+            "next_page_uri": null
+          }
+        }
+      ],
+      "expect": {
+        "result": {
+          "messages": [
+            {
+              "message_sid": "SM00000000000000000000000000000001",
+              "from": "whatsapp:+12025550101",
+              "to": "whatsapp:+12025550100",
+              "date_sent": "2026-01-01T11:57:00Z",
+              "num_media": 1,
+              "body": "confirm"
+            }
+          ],
+          "next_after": {
+            "date_sent": "2026-01-01T11:57:00Z",
+            "sid": "SM00000000000000000000000000000001"
+          },
+          "complete": true
+        },
+        "status": 200,
+        "provider_requests": [
+          {
+            "method": "GET",
+            "path": "/2010-04-01/Accounts/ACaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/Messages.json",
+            "query": {
+              "PageSize": "100",
+              "To": "whatsapp:+12025550100",
+              "DateSent>": "2026-01-01"
+            }
+          }
+        ]
+      },
+      "op": "connector_call"
+    },
+    {
+      "operation": "twilio.inbound_get",
+      "arguments": {
+        "message_sid": "SM00000000000000000000000000000003"
+      },
+      "provider_responses": [
+        {
+          "status": 200,
+          "body": {
+            "sid": "SM00000000000000000000000000000003",
+            "direction": "inbound",
+            "date_sent": "Thu, 01 Jan 2026 11:44:59 +0000",
+            "from": "whatsapp:+12025550101",
+            "to": "whatsapp:+12025550100",
+            "body": "expired",
+            "status": "delivered"
+          }
+        }
+      ],
+      "expect": {
+        "result": {
+          "exists": true,
+          "direction": "inbound",
+          "to_is_grant_number": true,
+          "from": "whatsapp:+12025550101",
+          "date_sent": "2026-01-01T11:44:59Z",
+          "body": "expired"
+        },
+        "status": 200,
+        "provider_requests": [
+          {
+            "method": "GET",
+            "path": "/2010-04-01/Accounts/ACaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/Messages/SM00000000000000000000000000000003.json"
+          }
+        ]
+      },
+      "op": "connector_call"
+    },
+    {
+      "operation": "twilio.inbound_get",
+      "arguments": {
+        "message_sid": "SM00000000000000000000000000000004"
+      },
+      "provider_responses": [
+        {
+          "status": 200,
+          "body": {
+            "sid": "SM00000000000000000000000000000004",
+            "direction": "inbound",
+            "date_sent": "Thu, 01 Jan 2026 11:59:00 +0000",
+            "from": "whatsapp:+12025550101",
+            "to": "whatsapp:+12025550102",
+            "body": "unrelated",
+            "status": "delivered"
+          }
+        }
+      ],
+      "expect": {
+        "result": {
+          "exists": false
+        },
+        "status": 200,
+        "provider_requests": [
+          {
+            "method": "GET",
+            "path": "/2010-04-01/Accounts/ACaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/Messages/SM00000000000000000000000000000004.json"
+          }
+        ]
+      },
+      "op": "connector_call"
+    },
+    {
+      "operation": "twilio.inbound_get",
+      "arguments": {
+        "message_sid": "SM00000000000000000000000000000005"
+      },
+      "provider_responses": [
+        {
+          "status": 404,
+          "body": {
+            "code": 20404
+          }
+        }
+      ],
+      "expect": {
+        "result": {
+          "exists": false
+        },
+        "status": 200,
+        "provider_requests": [
+          {
+            "method": "GET",
+            "path": "/2010-04-01/Accounts/ACaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/Messages/SM00000000000000000000000000000005.json"
+          }
+        ]
+      },
+      "op": "connector_call"
+    },
+    {
+      "op": "connector_call",
+      "operation": "twilio.inbound_list",
+      "arguments": {
+        "after": {
+          "date_sent": "2026-01-01T11:44:59Z",
+          "sid": "SM00000000000000000000000000000003"
+        }
+      },
+      "provider_responses": [],
+      "expect": {
+        "status": 200,
+        "refusal": "inbound_cursor_expired",
+        "provider_requests": []
+      }
+    }
+  ]
+}

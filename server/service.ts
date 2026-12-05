@@ -52,6 +52,13 @@ import Fastify, { type FastifyRequest } from 'fastify'
 import { randomUUID, randomBytes, timingSafeEqual } from 'node:crypto'
 import { z } from 'zod'
 import { buildRequest, providers as builtins, sheetsResult } from '../packages/connectors/index.ts'
+import {
+  ConnectorReadError,
+  telegramRead,
+  telegramReadPlan,
+  twilioReads,
+  twilioReadPlan,
+} from '../packages/connectors/connector-reads.ts'
 import { connectionInput, invocation, name } from '../packages/schemas/index.ts'
 import { store, digest, opaque } from './store.ts'
 
@@ -72,6 +79,8 @@ const canonical = (v: unknown): string =>
   )
 type Row = Record<string, any>
 function connectorRevision(provider: string, op: string) {
+  if (op === telegramRead) return 'telegram.bot@1'
+  if (twilioReads.some((read) => read === op)) return 'twilio.whatsapp@1'
   if (sourceOperation(op)) return provider + '.sources@1'
   if (provider === 'google_sheets') return 'google.sheets@1'
   if (['google.gmail.messages.read_page', 'google.gmail.labels.list'].includes(op))
@@ -128,6 +137,7 @@ export type Limits = {
   held?: boolean
   handover?: HandoverOptions
   googleOwner?: GoogleOwnerSettings
+  connectorReadClock?: () => number
 }
 export function service(
   dir: string,
@@ -2837,15 +2847,37 @@ function createService(
     if (old?.state === 'denied') return { status: 'refused', execution_id: ex }
     const stored = storedCredential(c)
     let secret = typeof stored === 'string' ? stored : stored.access_token
+    const connectorResources = () =>
+      JSON.parse(get('SELECT labels FROM resources WHERE conn=?', c.id)?.labels ?? '[]') as string[]
+    let connectorRead:
+      ReturnType<typeof telegramReadPlan> | ReturnType<typeof twilioReadPlan> | undefined
     let request: ReturnType<typeof buildRequest>
     try {
-      request = buildRequest(
-        c.provider,
-        a.id,
-        a.id === 'google.gmail.messages.read_page' ? {} : b.arguments,
-        secret,
-      )
-    } catch {
+      if (a.id === telegramRead)
+        connectorRead = telegramReadPlan(b.arguments, connectorResources(), secret)
+      if (twilioReads.some((read) => read === a.id))
+        connectorRead = twilioReadPlan(
+          a.id,
+          b.arguments,
+          connectorResources(),
+          secret,
+          limits.connectorReadClock?.() ?? now(),
+        )
+      request =
+        connectorRead ??
+        buildRequest(
+          c.provider,
+          a.id,
+          a.id === 'google.gmail.messages.read_page' ? {} : b.arguments,
+          secret,
+        )
+    } catch (error) {
+      if (error instanceof ConnectorReadError)
+        return {
+          status: 'failed_safe',
+          execution_id: ex,
+          normalized_error: { code: 'REQUEST_REFUSED', message: error.message },
+        }
       return fail(422, 'Invalid operation arguments')
     }
     if (
@@ -3021,9 +3053,10 @@ function createService(
     let outcome: Row
     try {
       if (
-        typeof stored !== 'string' ||
-        (['bluesky', 'reddit_read', 'github_read'].includes(c.provider) &&
-          stored.trimStart().startsWith('{'))
+        !connectorRead &&
+        (typeof stored !== 'string' ||
+          (['bluesky', 'reddit_read', 'github_read'].includes(c.provider) &&
+            stored.trimStart().startsWith('{')))
       ) {
         secret = await credential(c)
         grant(r)
@@ -3136,7 +3169,24 @@ function createService(
         const current = conn(g.tenant, c.id)
         if (!current.active || current.revision !== c.revision) throw Error('Connection changed')
       }
-      if (scope && bundle) {
+      if (connectorRead) {
+        const result = await connectorRead.read(send, () => {
+          grant(r)
+          checkDispatch(g.tenant, c.provider, a.id)
+          const live = conn(g.tenant, c.id)
+          if (!live.active || live.revision !== c.revision) fail(409, 'Connection changed')
+        })
+        outcome = {
+          status: 'confirmed',
+          execution_id: ex,
+          result,
+          receipt: {
+            connector_revision: revision,
+            request_digest: 'sha256:' + hash,
+            result_digest: 'sha256:' + digest(canonical(result)),
+          },
+        }
+      } else if (scope && bundle) {
         const result = await issues.sendFiles(scope, bundle, ex, secret, send, () => {
           if (issueScope(r, c.id).revision !== scope.revision) fail(409, 'Connection changed')
         })
@@ -3590,11 +3640,13 @@ function createService(
         status: effect ? 'ambiguous' : 'failed_safe',
         execution_id: ex,
         normalized_error:
-          e instanceof GmailError || e instanceof ReadFailure
-            ? { code: e.code, message: e.message }
-            : gmail
-              ? { code: 'REQUEST_REFUSED', message: 'gmail_response_invalid' }
-              : { code: 'REQUEST_REFUSED', message: 'provider_unavailable' },
+          e instanceof ConnectorReadError
+            ? { code: 'REQUEST_REFUSED', message: e.message }
+            : e instanceof GmailError || e instanceof ReadFailure
+              ? { code: e.code, message: e.message }
+              : gmail
+                ? { code: 'REQUEST_REFUSED', message: 'gmail_response_invalid' }
+                : { code: 'REQUEST_REFUSED', message: 'provider_unavailable' },
       }
     }
     const storedOutcome =

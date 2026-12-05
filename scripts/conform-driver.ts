@@ -16,18 +16,53 @@ import { repeatedStop } from '../tests/fixtures/repeated-stop.ts'
 let api: ReturnType<typeof service> | undefined
 let home = ''
 let savedToken = ''
+let connectorClock: number | undefined
+let connectorAuth: { connection: string; access: string } | undefined
+let connectorSequence = 0
+let connectorProvider: 'telegram' | 'twilio' | undefined
+let providerReplies: { status: number; body: unknown }[] = []
+const providerRequests: object[] = []
+const connectorTransport: typeof fetch = async (input, init) => {
+  const url = new URL(String(input))
+  if (connectorProvider === 'telegram' && url.origin === 'https://api.telegram.org') {
+    providerRequests.push({
+      method: init?.method,
+      action: url.pathname.split('/').at(-1),
+      json: JSON.parse(String(init?.body)),
+    })
+  } else if (connectorProvider === 'twilio' && url.origin === 'https://api.twilio.com') {
+    providerRequests.push(
+      url.searchParams.has('PageToken')
+        ? { method: init?.method, path_and_query: url.pathname + url.search }
+        : {
+            method: init?.method,
+            path: url.pathname,
+            ...(url.search ? { query: Object.fromEntries(url.searchParams) } : {}),
+          },
+    )
+  } else {
+    throw Error('Unexpected provider destination')
+  }
+  const response = providerReplies.shift()
+  if (!response) throw Error('Unexpected provider request')
+  return Response.json(response.body, { status: response.status })
+}
 // Replies are the only thing on standard output.
-console.log = console.warn = (...parts: unknown[]) => void process.stderr.write(parts.join(' ') + '\n')
+console.log = console.warn = (...parts: unknown[]) =>
+  void process.stderr.write(parts.join(' ') + '\n')
 
 // `handover` opens a broker that can hand over, with its directory beside the store.
 function start(how?: string) {
-  if (how !== 'handover') return service(home)
+  if (how !== 'handover')
+    return service(home, undefined, connectorTransport, undefined, undefined, {
+      connectorReadClock: () => connectorClock ?? Date.now(),
+    })
   return service(home, undefined, undefined, undefined, undefined, {
     held: true,
     handover: { dir: home + '-handover' },
   })
 }
-async function handle(q: any) {
+async function handle(q: any): Promise<any> {
   if (q.op === 'open') {
     home = q.dir
     api = start()
@@ -126,6 +161,75 @@ async function handle(q: any) {
     })
     if (r.statusCode !== 200) throw Error('Sign-in refused')
     return { cookie: String(r.headers['set-cookie']).split(';')[0] }
+  }
+  if (q.op === 'connector_setup') {
+    const { cookie } = (await handle({ op: 'sign_in' })) as { cookie: string }
+    const fixture = q.setup
+    connectorClock = fixture.now ? Date.parse(fixture.now) : undefined
+    connectorProvider = fixture.allowed_chat_ids ? 'telegram' : 'twilio'
+    const connection = await handle({
+      op: 'call',
+      cookie,
+      method: 'POST',
+      path: '/admin/connections',
+      body: {
+        provider: connectorProvider,
+        label: 'Example connection',
+        external_identity: 'example',
+        secret:
+          connectorProvider === 'telegram'
+            ? '123456:' + 'x'.repeat(35)
+            : fixture.account_id + ':example',
+        resources:
+          fixture.allowed_chat_ids?.map(String) ??
+          (fixture.configured_sender ? [fixture.configured_sender] : []),
+      },
+    })
+    if (connection.status !== 200) throw Error('Fixture connection refused')
+    const id = connection.body.connection_id
+    const grant = await handle({
+      op: 'call',
+      cookie,
+      method: 'POST',
+      path: '/admin/grants',
+      body: {
+        label: 'Example reader',
+        connection_id: id,
+        operations: fixture.operations,
+        hours: 1,
+      },
+    })
+    if (grant.status !== 200) throw Error('Fixture grant refused')
+    connectorAuth = { connection: id, access: grant.body.access_token }
+    return {}
+  }
+  if (q.op === 'connector_call') {
+    if (!connectorAuth) throw Error('Missing connector fixture')
+    providerReplies = [...q.provider_responses]
+    providerRequests.length = 0
+    const r = await handle({
+      op: 'call',
+      method: 'POST',
+      path: '/v1/operations/' + q.operation + ':invoke',
+      headers: {
+        'openpassword-protocol-version': '1',
+        authorization: 'Bearer ' + connectorAuth.access,
+      },
+      body: {
+        connection_id: connectorAuth.connection,
+        operation_id: q.operation,
+        arguments: q.arguments,
+        idempotency_key: q.key ?? 'fixture-' + ++connectorSequence,
+      },
+    })
+    if (providerReplies.length) throw Error('Unused provider replies')
+    return {
+      status: r.status,
+      result: r.body.result ?? null,
+      refusal: r.body.normalized_error?.message ?? null,
+      replayed: r.body.receipt?.replayed ?? false,
+      provider_requests: providerRequests,
+    }
   }
   if (q.op === 'release') {
     try {

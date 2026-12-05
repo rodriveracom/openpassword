@@ -1,0 +1,540 @@
+{
+  "steps": [
+    {
+      "op": "connector_setup",
+      "setup": {
+        "allowed_chat_ids": [
+          17
+        ],
+        "operations": [
+          "telegram.updates.read"
+        ]
+      }
+    },
+    {
+      "operation": "telegram.updates.read",
+      "arguments": {
+        "after": {
+          "update_id": 200
+        }
+      },
+      "provider_responses": [
+        {
+          "status": 200,
+          "body": {
+            "ok": true,
+            "result": [
+              {
+                "update_id": 0
+              },
+              {
+                "update_id": 1
+              },
+              {
+                "update_id": 2
+              },
+              {
+                "update_id": 3
+              },
+              {
+                "update_id": 4
+              },
+              {
+                "update_id": 5
+              },
+              {
+                "update_id": 6
+              },
+              {
+                "update_id": 7
+              },
+              {
+                "update_id": 8
+              },
+              {
+                "update_id": 9
+              },
+              {
+                "update_id": 10
+              },
+              {
+                "update_id": 11
+              },
+              {
+                "update_id": 12
+              },
+              {
+                "update_id": 13
+              },
+              {
+                "update_id": 14
+              },
+              {
+                "update_id": 15
+              },
+              {
+                "update_id": 16
+              },
+              {
+                "update_id": 17
+              },
+              {
+                "update_id": 18
+              },
+              {
+                "update_id": 19
+              },
+              {
+                "update_id": 20
+              },
+              {
+                "update_id": 21
+              },
+              {
+                "update_id": 22
+              },
+              {
+                "update_id": 23
+              },
+              {
+                "update_id": 24
+              },
+              {
+                "update_id": 25
+              },
+              {
+                "update_id": 26
+              },
+              {
+                "update_id": 27
+              },
+              {
+                "update_id": 28
+              },
+              {
+                "update_id": 29
+              },
+              {
+                "update_id": 30
+              },
+              {
+                "update_id": 31
+              },
+              {
+                "update_id": 32
+              },
+              {
+                "update_id": 33
+              },
+              {
+                "update_id": 34
+              },
+              {
+                "update_id": 35
+              },
+              {
+                "update_id": 36
+              },
+              {
+                "update_id": 37
+              },
+              {
+                "update_id": 38
+              },
+              {
+                "update_id": 39
+              },
+              {
+                "update_id": 40
+              },
+              {
+                "update_id": 41
+              },
+              {
+                "update_id": 42
+              },
+              {
+                "update_id": 43
+              },
+              {
+                "update_id": 44
+              },
+              {
+                "update_id": 45
+              },
+              {
+                "update_id": 46
+              },
+              {
+                "update_id": 47
+              },
+              {
+                "update_id": 48
+              },
+              {
+                "update_id": 49
+              },
+              {
+                "update_id": 50
+              },
+              {
+                "update_id": 51
+              },
+              {
+                "update_id": 52
+              },
+              {
+                "update_id": 53
+              },
+              {
+                "update_id": 54
+              },
+              {
+                "update_id": 55
+              },
+              {
+                "update_id": 56
+              },
+              {
+                "update_id": 57
+              },
+              {
+                "update_id": 58
+              },
+              {
+                "update_id": 59
+              },
+              {
+                "update_id": 60
+              },
+              {
+                "update_id": 61
+              },
+              {
+                "update_id": 62
+              },
+              {
+                "update_id": 63
+              },
+              {
+                "update_id": 64
+              },
+              {
+                "update_id": 65
+              },
+              {
+                "update_id": 66
+              },
+              {
+                "update_id": 67
+              },
+              {
+                "update_id": 68
+              },
+              {
+                "update_id": 69
+              },
+              {
+                "update_id": 70
+              },
+              {
+                "update_id": 71
+              },
+              {
+                "update_id": 72
+              },
+              {
+                "update_id": 73
+              },
+              {
+                "update_id": 74
+              },
+              {
+                "update_id": 75
+              },
+              {
+                "update_id": 76
+              },
+              {
+                "update_id": 77
+              },
+              {
+                "update_id": 78
+              },
+              {
+                "update_id": 79
+              },
+              {
+                "update_id": 80
+              },
+              {
+                "update_id": 81
+              },
+              {
+                "update_id": 82
+              },
+              {
+                "update_id": 83
+              },
+              {
+                "update_id": 84
+              },
+              {
+                "update_id": 85
+              },
+              {
+                "update_id": 86
+              },
+              {
+                "update_id": 87
+              },
+              {
+                "update_id": 88
+              },
+              {
+                "update_id": 89
+              },
+              {
+                "update_id": 90
+              },
+              {
+                "update_id": 91
+              },
+              {
+                "update_id": 92
+              },
+              {
+                "update_id": 93
+              },
+              {
+                "update_id": 94
+              },
+              {
+                "update_id": 95
+              },
+              {
+                "update_id": 96
+              },
+              {
+                "update_id": 97
+              },
+              {
+                "update_id": 98
+              },
+              {
+                "update_id": 99
+              }
+            ]
+          }
+        }
+      ],
+      "expect": {
+        "refusal": "updates_window_truncated",
+        "status": 200,
+        "provider_requests": [
+          {
+            "method": "POST",
+            "action": "getUpdates",
+            "json": {
+              "limit": 100,
+              "timeout": 0
+            }
+          }
+        ]
+      },
+      "op": "connector_call"
+    },
+    {
+      "operation": "telegram.updates.read",
+      "arguments": {
+        "after": {
+          "update_id": 200
+        }
+      },
+      "provider_responses": [
+        {
+          "status": 200,
+          "body": {
+            "ok": true,
+            "result": [
+              {
+                "update_id": 12,
+                "callback_query": {
+                  "id": "cb_example",
+                  "from": {
+                    "id": 31
+                  },
+                  "message": {
+                    "chat": {
+                      "id": 17,
+                      "type": "private"
+                    },
+                    "message_id": 110
+                  },
+                  "data": "selected"
+                }
+              },
+              {
+                "update_id": 8,
+                "message": {
+                  "chat": {
+                    "id": 18
+                  },
+                  "from": {
+                    "id": 31
+                  },
+                  "message_id": 80,
+                  "date": 1700000000,
+                  "text": "outside allowlist"
+                }
+              },
+              {
+                "update_id": 11,
+                "message": {
+                  "chat": {
+                    "id": 17
+                  },
+                  "from": {
+                    "id": 31
+                  },
+                  "message_id": 110,
+                  "date": 1700000000,
+                  "text": "first"
+                }
+              },
+              {
+                "update_id": 11,
+                "message": {
+                  "chat": {
+                    "id": 17
+                  },
+                  "from": {
+                    "id": 31
+                  },
+                  "message_id": 110,
+                  "date": 1700000000,
+                  "text": "duplicate"
+                }
+              },
+              {
+                "update_id": 13,
+                "edited_message": {}
+              }
+            ]
+          }
+        }
+      ],
+      "expect": {
+        "refusal": "updates_cursor_reset",
+        "status": 200,
+        "provider_requests": [
+          {
+            "method": "POST",
+            "action": "getUpdates",
+            "json": {
+              "limit": 100,
+              "timeout": 0
+            }
+          }
+        ]
+      },
+      "op": "connector_call"
+    },
+    {
+      "operation": "telegram.updates.read",
+      "arguments": {
+        "after": {
+          "update_id": "11"
+        }
+      },
+      "provider_responses": [],
+      "expect": {
+        "refusal": "telegram_request_invalid",
+        "status": 200,
+        "provider_requests": []
+      },
+      "op": "connector_call"
+    },
+    {
+      "operation": "telegram.updates.read",
+      "arguments": {
+        "offset": 12
+      },
+      "provider_responses": [],
+      "expect": {
+        "refusal": "telegram_request_invalid",
+        "status": 200,
+        "provider_requests": []
+      },
+      "op": "connector_call"
+    },
+    {
+      "operation": "telegram.updates.read",
+      "arguments": {
+        "limit": 51
+      },
+      "provider_responses": [],
+      "expect": {
+        "refusal": "telegram_request_invalid",
+        "status": 200,
+        "provider_requests": []
+      },
+      "op": "connector_call"
+    },
+    {
+      "operation": "telegram.updates.read",
+      "arguments": {},
+      "provider_responses": [
+        {
+          "status": 401,
+          "body": {
+            "description": "synthetic provider error"
+          }
+        }
+      ],
+      "expect": {
+        "refusal": "telegram_credential_refused",
+        "status": 200,
+        "provider_requests": [
+          {
+            "method": "POST",
+            "action": "getUpdates",
+            "json": {
+              "limit": 100,
+              "timeout": 0
+            }
+          }
+        ]
+      },
+      "op": "connector_call"
+    },
+    {
+      "op": "connector_call",
+      "operation": "telegram.updates.read",
+      "arguments": {},
+      "provider_responses": [
+        {
+          "status": 200,
+          "body": {
+            "ok": true,
+            "result": {}
+          }
+        }
+      ],
+      "expect": {
+        "status": 200,
+        "refusal": "telegram_unavailable",
+        "provider_requests": [
+          {
+            "method": "POST",
+            "action": "getUpdates",
+            "json": {
+              "limit": 100,
+              "timeout": 0
+            }
+          }
+        ]
+      }
+    }
+  ]
+}
