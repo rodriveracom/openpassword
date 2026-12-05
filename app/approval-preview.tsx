@@ -1,4 +1,52 @@
-export function ApprovalPreview({ value }: { value: unknown }) {
+export function ApprovalPreview({ operation, value }: { operation: string; value: unknown }) {
+  if (
+    operation === 'linkedin.post' &&
+    value &&
+    typeof value === 'object' &&
+    'author' in value &&
+    typeof value.author === 'string' &&
+    'commentary' in value &&
+    typeof value.commentary === 'string' &&
+    'visibility' in value &&
+    typeof value.visibility === 'string' &&
+    'distribution' in value &&
+    value.distribution != null &&
+    'lifecycleState' in value &&
+    typeof value.lifecycleState === 'string'
+  ) {
+    return (
+      <section>
+        <dl>
+          <dt>Requested author</dt>
+          <dd>
+            <bdi>{value.author}</bdi>
+          </dd>
+          <dt>Visibility</dt>
+          <dd>
+            <bdi>{value.visibility}</bdi>
+          </dd>
+          <dt>Distribution</dt>
+          <dd>
+            <pre>{JSON.stringify(value.distribution, null, 2)}</pre>
+          </dd>
+          <dt>Publication state</dt>
+          <dd>
+            <bdi>{value.lifecycleState}</bdi>
+          </dd>
+        </dl>
+        <p>
+          <strong>Post commentary</strong>
+        </p>
+        <pre>
+          <bdi>{value.commentary}</bdi>
+        </pre>
+        <details>
+          <summary>Review exact request</summary>
+          <pre>{JSON.stringify(value, null, 2)}</pre>
+        </details>
+      </section>
+    )
+  }
   const object = value as {
     snapshot?: {
       schema: string

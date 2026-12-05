@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- LinkedIn approvals show the complete post commentary, requested author, visibility, distribution and publication state. The exact request remains available in the approval details.
+
 - **Sign in with your fingerprint.** After a sign-in, an owner or member without a passkey is offered one click to set it up: no name, no password. The first passkey rests on a sign-in at most five minutes old (an older session confirms with its connected account), later ones are approved with a passkey already held. The sign-in page offers the fingerprint first, **How you sign in** replaces the passkey and password forms, and a password is optional everywhere. Sessions from before the upgrade count as old.
 - **First-run setup asks nothing about the server.** The page no longer asks where OpenPassword runs or how it was installed; it shows the one command that prints a setup code for this installation, on the code screen only. With a Google owner configured it offers **Continue with Google**, names the expected account in masked form while no owner exists, and keeps the setup code behind **Other ways to set up**. Setup and sign-in fields say whether they are required.
 - **Giving an agent access, and adding a service account, read in plain words.** Every action is described and says when it will ask you first, prices and limits are typed in dollars, each service names what it can be limited to, and every field says whether it is required. The **Access grants** page is now **Agent access**.
