@@ -1032,7 +1032,7 @@ export default function Page() {
                               {w.grants.find((g) => g.id === a.actor)?.label} →{' '}
                               {w.connections.find((c) => c.id === a.conn)?.label}
                             </small>
-                            <ApprovalPreview value={a.preview} />
+                            <ApprovalPreview operation={a.op} value={a.preview} />
                             <div className="actions">
                               {[true, false].map((approve) => (
                                 <button
