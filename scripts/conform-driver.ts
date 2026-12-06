@@ -2,6 +2,7 @@
 // input. See contracts/v1/README.md. Synthetic data only.
 import { createInterface } from 'node:readline'
 import { readFileSync, writeFileSync } from 'node:fs'
+import { createHash, generateKeyPairSync, randomBytes, randomUUID, sign, type KeyObject } from 'node:crypto'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { service } from '../server/service.ts'
@@ -16,6 +17,10 @@ import { repeatedStop } from '../tests/fixtures/repeated-stop.ts'
 let api: ReturnType<typeof service> | undefined
 let home = ''
 let savedToken = ''
+// Two enrolled hosts and a bound grant, for the cases that speak as a requester or as a keeper.
+let fixture: { hosts: Record<string, { id: string; key: KeyObject }>; bearer: string } | undefined
+const sha = (value: string) => createHash('sha256').update(value).digest('hex')
+const origin = 'http://localhost:3000'
 // Replies are the only thing on standard output.
 console.log = console.warn = (...parts: unknown[]) => void process.stderr.write(parts.join(' ') + '\n')
 
@@ -157,13 +162,82 @@ async function handle(q: any) {
       db.close()
     }
   }
+  // The store as it stands once a keeper and a requester host are enrolled and a grant is bound to the second.
+  if (q.op === 'ssh_setup') {
+    const login = await api.inject({
+      method: 'POST',
+      url: '/admin/login',
+      payload: { token: readFileSync(join(home, 'operator.token'), 'utf8') },
+    })
+    const cookie = String(login.headers['set-cookie']).split(';')[0]
+    const made = await api.inject({
+      method: 'POST',
+      url: '/admin/connections',
+      headers: { cookie },
+      payload: { provider: 'github_read', label: 'fixture', external_identity: 'example', secret: 'synthetic' },
+    })
+    const bearer = randomBytes(32).toString('base64url'),
+      grant = randomUUID(),
+      hosts: Record<string, { id: string; key: KeyObject }> = {}
+    const db = new DatabaseSync(join(home, 'vault.sqlite'))
+    try {
+      for (const role of ['requester', 'keeper']) {
+        const pair = generateKeyPairSync('ed25519'),
+          id = randomUUID()
+        db.prepare('INSERT INTO cli_hosts(id,tenant,label,expires,pub) VALUES(?,?,?,?,?)').run(
+          id, 'default', role, Date.now() + 600000, String(pair.publicKey.export({ format: 'jwk' }).x),
+        )
+        hosts[role] = { id, key: pair.privateKey }
+      }
+      const until = Date.now() + 3600000
+      db.prepare('INSERT INTO grants VALUES(?,?,?,?,?,?,?,?,?,1)').run(
+        grant, 'default', 'fixture', made.json().connection_id, '[]', until, sha(bearer), sha(bearer + '.refresh'), until,
+      )
+      db.prepare('INSERT INTO host_grants VALUES(?,?)').run(grant, hosts.requester.id)
+    } finally {
+      db.close()
+    }
+    fixture = { hosts, bearer }
+    return { cookie, grant, requester: hosts.requester.id, keeper: hosts.keeper.id }
+  }
+  // What the console does for the owner after a passkey: the request is approved, as its lease would begin.
+  if (q.op === 'ssh_approve') {
+    const db = new DatabaseSync(join(home, 'vault.sqlite'))
+    try {
+      const row = db.prepare('SELECT intent FROM ssh_requests WHERE id=?').get(q.id)!
+      const t = Date.now()
+      db.prepare("UPDATE ssh_requests SET state='approved',approved_at=?,ready_by=?,lease_end=? WHERE id=? AND state='requested'")
+        .run(t, t + 120000, t + JSON.parse(String(row.intent)).lease_seconds * 1000, q.id)
+      return {}
+    } finally {
+      db.close()
+    }
+  }
   if (q.op === 'call') {
+    const proof: Record<string, string> = {}
+    if (q.as !== undefined) {
+      const host = fixture!.hosts[q.as]
+      const body = q.body === undefined ? '' : JSON.stringify(q.body),
+        bearer = q.as === 'requester' ? 'Bearer ' + fixture!.bearer : '',
+        time = String(Date.now()),
+        nonce = randomBytes(16).toString('base64url')
+      const fingerprint = sha(JSON.stringify([origin, q.method, q.path, sha(bearer), sha(body)]))
+      const signature = sign(
+        null,
+        Buffer.from(['OpenPassword.host.1', host.id, time, nonce, fingerprint].join('.')),
+        host.key,
+      ).toString('base64url')
+      proof['openpassword-host'] = [host.id, time, nonce, signature].join('.')
+      proof['openpassword-protocol-version'] = '1'
+      if (bearer) proof.authorization = bearer
+    }
     const r = await api.inject({
       method: q.method,
       url: q.path,
       headers: {
         ...(q.cookie === undefined ? {} : { cookie: q.cookie }),
         ...(q.key === undefined ? {} : { 'idempotency-key': q.key }),
+        ...proof,
         ...q.headers,
       },
       ...(q.body === undefined ? {} : { payload: q.body }),

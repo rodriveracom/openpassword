@@ -1,0 +1,726 @@
+{
+  "steps": [
+    {
+      "op": "ssh_setup",
+      "save": {
+        "cookie": "cookie",
+        "grant": "grant",
+        "keeper": "keeper",
+        "requester": "requester"
+      }
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/admin/ssh/targets",
+      "body": {
+        "name": "one",
+        "keeper_host": "$keeper",
+        "sources": [
+          "192.0.2.0/24"
+        ],
+        "grants": [
+          "$grant"
+        ]
+      },
+      "cookie": "$cookie",
+      "expect": {
+        "status": 422,
+        "code": "ssh_target_invalid"
+      }
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/admin/ssh/targets",
+      "body": {
+        "name": "one",
+        "keeper_host": "$keeper",
+        "sources": [
+          "192.0.2.0/29"
+        ],
+        "grants": [
+          "$grant"
+        ]
+      },
+      "cookie": "$cookie",
+      "expect": {
+        "status": 200
+      },
+      "save": {
+        "target": "body.id"
+      }
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/v1/ssh/requests",
+      "body": {
+        "target_id": "$target",
+        "public_key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEB",
+        "purpose": "run the checks",
+        "lease_seconds": 3600,
+        "login_seconds": 900,
+        "idempotency_key": "contract-key-00000001"
+      },
+      "as": "requester",
+      "expect": {
+        "status": 503,
+        "code": "ssh_host_unavailable"
+      }
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/v1/ssh/keeper/poll",
+      "body": {},
+      "as": "keeper",
+      "expect": {
+        "status": 200
+      }
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/v1/ssh/requests",
+      "body": {
+        "target_id": "$target",
+        "public_key": "ssh-rsa AAAA",
+        "purpose": "run the checks",
+        "lease_seconds": 3600,
+        "login_seconds": 900,
+        "idempotency_key": "contract-key-00000001"
+      },
+      "as": "requester",
+      "expect": {
+        "status": 422,
+        "code": "ssh_public_key_invalid"
+      }
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/v1/ssh/requests",
+      "body": {
+        "target_id": "$target",
+        "public_key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEB",
+        "purpose": "run the checks",
+        "lease_seconds": 3600,
+        "login_seconds": 7200,
+        "idempotency_key": "contract-key-00000001"
+      },
+      "as": "requester",
+      "expect": {
+        "status": 422,
+        "code": "ssh_lifetime_invalid"
+      }
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/v1/ssh/requests",
+      "body": {
+        "target_id": "$target",
+        "public_key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEB",
+        "purpose": "run the checks",
+        "lease_seconds": 299,
+        "login_seconds": 60,
+        "idempotency_key": "contract-key-00000001"
+      },
+      "as": "requester",
+      "expect": {
+        "status": 422,
+        "code": "ssh_lifetime_invalid"
+      }
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/v1/ssh/requests",
+      "body": {
+        "target_id": "$target",
+        "public_key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEB",
+        "purpose": "run the checks",
+        "lease_seconds": 3600,
+        "login_seconds": 900,
+        "idempotency_key": "contract-key-00000001"
+      },
+      "as": "requester",
+      "expect": {
+        "status": 200,
+        "body.state": "requested"
+      },
+      "save": {
+        "id": "body.id",
+        "digest": "body.intent_sha256"
+      }
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/v1/ssh/requests",
+      "body": {
+        "target_id": "$target",
+        "public_key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEB",
+        "purpose": "something else",
+        "lease_seconds": 3600,
+        "login_seconds": 900,
+        "idempotency_key": "contract-key-00000001"
+      },
+      "as": "requester",
+      "expect": {
+        "status": 409,
+        "code": "ssh_request_changed_under_key"
+      }
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/admin/ssh/requests/${id}",
+      "body": {
+        "decision": "approve",
+        "shown_request_sha256": "$digest"
+      },
+      "cookie": "$cookie",
+      "expect": {
+        "status": 403,
+        "code": "ssh_passkey_required"
+      }
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/v1/ssh/requests/${id}:issue",
+      "body": {},
+      "as": "requester",
+      "expect": {
+        "status": 409,
+        "code": "ssh_request_not_approved"
+      }
+    },
+    {
+      "op": "ssh_approve",
+      "id": "$id"
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/v1/ssh/requests/${id}:issue",
+      "body": {},
+      "as": "requester",
+      "expect": {
+        "status": 409,
+        "code": "ssh_host_not_ready"
+      }
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/v1/ssh/keeper/poll",
+      "body": {},
+      "as": "keeper",
+      "expect": {
+        "status": 200
+      }
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/v1/ssh/keeper/report",
+      "body": {
+        "lease_id": "$id",
+        "state": "removed",
+        "counts": {}
+      },
+      "as": "keeper",
+      "expect": {
+        "status": 409,
+        "code": "ssh_lease_invalid"
+      }
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/v1/ssh/keeper/report",
+      "body": {
+        "lease_id": "$id",
+        "state": "ready",
+        "counts": {
+          "users": 1
+        }
+      },
+      "as": "keeper",
+      "expect": {
+        "status": 200
+      }
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/v1/ssh/requests/${id}:issue",
+      "body": {},
+      "as": "requester",
+      "expect": {
+        "status": 200,
+        "body.state": "issued"
+      }
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/v1/ssh/requests/${id}:issue",
+      "body": {},
+      "as": "requester",
+      "expect": {
+        "status": 409,
+        "code": "ssh_lease_invalid"
+      }
+    },
+    {
+      "op": "call",
+      "method": "GET",
+      "path": "/v1/ssh/requests/${id}",
+      "as": "requester",
+      "expect": {
+        "status": 200,
+        "body.state": "issued"
+      }
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/admin/ssh/targets/${target}",
+      "body": {
+        "name": "one",
+        "keeper_host": "$requester",
+        "sources": [
+          "192.0.2.0/29"
+        ],
+        "grants": [
+          "$grant"
+        ]
+      },
+      "cookie": "$cookie",
+      "expect": {
+        "status": 409,
+        "code": "ssh_target_changed"
+      }
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/v1/ssh/requests/${id}:end",
+      "body": {},
+      "as": "requester",
+      "expect": {
+        "status": 200,
+        "body.state": "ending"
+      }
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/v1/ssh/keeper/report",
+      "body": {
+        "lease_id": "$id",
+        "state": "removed",
+        "counts": {
+          "users": 0
+        }
+      },
+      "as": "keeper",
+      "expect": {
+        "status": 200
+      }
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/v1/ssh/requests/${id}:issue",
+      "body": {},
+      "as": "requester",
+      "expect": {
+        "status": 410,
+        "code": "ssh_lease_ended"
+      }
+    },
+    {
+      "op": "call",
+      "method": "GET",
+      "path": "/admin/ssh/requests/${id}",
+      "cookie": "$cookie",
+      "expect": {
+        "status": 200,
+        "body.state": "removed"
+      }
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/v1/ssh/requests",
+      "body": {
+        "target_id": "$target",
+        "public_key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEB",
+        "purpose": "run the checks",
+        "lease_seconds": 3600,
+        "login_seconds": 900,
+        "idempotency_key": "contract-key-00000002"
+      },
+      "as": "requester",
+      "expect": {
+        "status": 200
+      },
+      "save": {
+        "id2": "body.id"
+      }
+    },
+    {
+      "op": "ssh_approve",
+      "id": "$id2"
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/v1/ssh/keeper/poll",
+      "body": {},
+      "as": "keeper",
+      "expect": {
+        "status": 200
+      }
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/v1/ssh/keeper/report",
+      "body": {
+        "lease_id": "$id2",
+        "state": "unclean",
+        "counts": {
+          "processes": 1
+        }
+      },
+      "as": "keeper",
+      "expect": {
+        "status": 200
+      }
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/admin/ssh/leases/${id2}/clear",
+      "body": {},
+      "cookie": "$cookie",
+      "expect": {
+        "status": 409,
+        "code": "ssh_cleanup_unverified"
+      }
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/v1/ssh/keeper/report",
+      "body": {
+        "lease_id": "$id2",
+        "state": "removed",
+        "counts": {
+          "processes": 0,
+          "files": 0
+        }
+      },
+      "as": "keeper",
+      "expect": {
+        "status": 200
+      }
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/admin/ssh/leases/${id2}/clear",
+      "body": {},
+      "cookie": "$cookie",
+      "expect": {
+        "status": 200,
+        "body.state": "cleared"
+      }
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/v1/ssh/requests",
+      "body": {
+        "target_id": "$target",
+        "public_key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEB",
+        "purpose": "run the checks",
+        "lease_seconds": 3600,
+        "login_seconds": 900,
+        "idempotency_key": "contract-key-00000003"
+      },
+      "as": "requester",
+      "expect": {
+        "status": 200
+      },
+      "save": {
+        "id3": "body.id"
+      }
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/v1/ssh/requests",
+      "body": {
+        "target_id": "$target",
+        "public_key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEB",
+        "purpose": "run the checks",
+        "lease_seconds": 3600,
+        "login_seconds": 900,
+        "idempotency_key": "contract-key-00000004"
+      },
+      "as": "requester",
+      "expect": {
+        "status": 200
+      },
+      "save": {
+        "id4": "body.id"
+      }
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/v1/ssh/requests",
+      "body": {
+        "target_id": "$target",
+        "public_key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEB",
+        "purpose": "run the checks",
+        "lease_seconds": 3600,
+        "login_seconds": 900,
+        "idempotency_key": "contract-key-00000005"
+      },
+      "as": "requester",
+      "expect": {
+        "status": 200
+      },
+      "save": {
+        "id5": "body.id"
+      }
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/v1/ssh/requests",
+      "body": {
+        "target_id": "$target",
+        "public_key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEB",
+        "purpose": "run the checks",
+        "lease_seconds": 3600,
+        "login_seconds": 900,
+        "idempotency_key": "contract-key-00000006"
+      },
+      "as": "requester",
+      "expect": {
+        "status": 429,
+        "code": "ssh_requests_open_limit"
+      }
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/v1/ssh/requests/${id5}:end",
+      "body": {},
+      "as": "requester",
+      "expect": {
+        "status": 200,
+        "body.state": "expired"
+      }
+    },
+    {
+      "op": "ssh_approve",
+      "id": "$id4"
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/v1/ssh/keeper/poll",
+      "body": {},
+      "as": "keeper",
+      "expect": {
+        "status": 200
+      }
+    },
+    {
+      "op": "ssh_approve",
+      "id": "$id3"
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/admin/ssh/targets/${target}",
+      "body": {
+        "name": "one-renamed",
+        "keeper_host": "$keeper",
+        "sources": [
+          "192.0.2.0/29"
+        ],
+        "grants": [
+          "$grant"
+        ]
+      },
+      "cookie": "$cookie",
+      "expect": {
+        "status": 200
+      }
+    },
+    {
+      "op": "call",
+      "method": "GET",
+      "path": "/admin/ssh/requests/${id3}",
+      "cookie": "$cookie",
+      "expect": {
+        "status": 200,
+        "body.state": "removed"
+      }
+    },
+    {
+      "op": "call",
+      "method": "GET",
+      "path": "/admin/ssh/requests/${id4}",
+      "cookie": "$cookie",
+      "expect": {
+        "status": 200,
+        "body.state": "creating"
+      }
+    },
+    {
+      "op": "call",
+      "method": "DELETE",
+      "path": "/admin/ssh/targets/${target}",
+      "body": {},
+      "cookie": "$cookie",
+      "expect": {
+        "status": 200
+      }
+    },
+    {
+      "op": "call",
+      "method": "GET",
+      "path": "/admin/ssh/requests/${id3}",
+      "cookie": "$cookie",
+      "expect": {
+        "status": 200,
+        "body.state": "removed"
+      }
+    },
+    {
+      "op": "call",
+      "method": "GET",
+      "path": "/admin/ssh/requests/${id4}",
+      "cookie": "$cookie",
+      "expect": {
+        "status": 200,
+        "body.state": "ending"
+      }
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/v1/ssh/keeper/poll",
+      "body": {},
+      "as": "keeper",
+      "expect": {
+        "status": 200
+      }
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/v1/ssh/keeper/report",
+      "body": {
+        "lease_id": "$id4",
+        "state": "ready",
+        "counts": {}
+      },
+      "as": "keeper",
+      "expect": {
+        "status": 409,
+        "code": "ssh_lease_invalid"
+      }
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/v1/ssh/keeper/report",
+      "body": {
+        "lease_id": "$id4",
+        "state": "unclean",
+        "counts": {
+          "processes": 1
+        }
+      },
+      "as": "keeper",
+      "expect": {
+        "status": 200
+      }
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/v1/ssh/keeper/poll",
+      "body": {},
+      "as": "keeper",
+      "expect": {
+        "status": 200
+      }
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/v1/ssh/keeper/report",
+      "body": {
+        "lease_id": "$id4",
+        "state": "removed",
+        "counts": {
+          "processes": 1
+        }
+      },
+      "as": "keeper",
+      "expect": {
+        "status": 200
+      }
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/v1/ssh/keeper/poll",
+      "body": {},
+      "as": "keeper",
+      "expect": {
+        "status": 200
+      }
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/v1/ssh/keeper/report",
+      "body": {
+        "lease_id": "$id4",
+        "state": "removed",
+        "counts": {
+          "processes": 0
+        }
+      },
+      "as": "keeper",
+      "expect": {
+        "status": 200
+      }
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/v1/ssh/keeper/poll",
+      "body": {},
+      "as": "keeper",
+      "expect": {
+        "status": 403
+      }
+    }
+  ]
+}

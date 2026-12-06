@@ -10,13 +10,14 @@ import argparse
 import glob
 import json
 import os
+import re
 import shlex
 import subprocess
 import sys
 import tempfile
 
 CASES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "contracts", "v1", "cases")
-STEP_KEYS = {"op", "do", "cookie", "method", "path", "key", "headers", "body", "seconds", "level", "how", "set", "listen_pid", "listen_fds", "text", "expect", "counts", "save"}
+STEP_KEYS = {"op", "do", "cookie", "method", "path", "key", "headers", "body", "seconds", "level", "how", "set", "listen_pid", "listen_fds", "text", "as", "id", "expect", "counts", "save"}
 
 
 class Failed(Exception):
@@ -36,6 +37,14 @@ def fill(value, saved):
         if value[1:] not in saved:
             raise Failed("nothing saved as " + value)
         return saved[value[1:]]
+    if isinstance(value, str) and "${" in value:
+        # A saved text inside a longer one, for example in a path: ${name}.
+        def put(match):
+            if match.group(1) not in saved:
+                raise Failed("nothing saved as " + match.group(1))
+            return str(saved[match.group(1)])
+
+        return re.sub(r"\$\{(\w+)\}", put, value)
     if isinstance(value, dict):
         return {k: fill(v, saved) for k, v in value.items()}
     if isinstance(value, list):
