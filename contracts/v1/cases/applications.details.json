@@ -1,0 +1,170 @@
+{
+  "steps": [
+    {
+      "op": "sign_in",
+      "save": {
+        "cookie": "cookie"
+      }
+    },
+    {
+      "op": "call",
+      "method": "GET",
+      "path": "/admin/apps",
+      "expect": {
+        "status": 401
+      }
+    },
+    {
+      "op": "call",
+      "method": "GET",
+      "path": "/admin/apps",
+      "expect": {
+        "status": 200
+      },
+      "cookie": "$cookie",
+      "counts": {
+        "body": 0
+      }
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/admin/apps",
+      "expect": {
+        "status": 200
+      },
+      "cookie": "$cookie",
+      "body": {
+        "label": "Example application",
+        "callback": "https://app.example.com/callback",
+        "audience": "app.example.com",
+        "days": 1
+      },
+      "save": {
+        "app": "body.id"
+      }
+    },
+    {
+      "op": "call",
+      "method": "GET",
+      "path": "/admin/apps",
+      "expect": {
+        "status": 200,
+        "body.0.label": "Example application",
+        "body.0.callback": "https://app.example.com/callback",
+        "body.0.audience": "app.example.com",
+        "body.0.id": "$app",
+        "body.0.active": 0
+      },
+      "cookie": "$cookie",
+      "save": {
+        "expires": "body.0.expires"
+      },
+      "counts": {
+        "body": 1
+      }
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/admin/apps/${app}",
+      "expect": {
+        "status": 200
+      },
+      "cookie": "$cookie",
+      "body": {
+        "active": true
+      }
+    },
+    {
+      "do": "switch"
+    },
+    {
+      "op": "call",
+      "method": "GET",
+      "path": "/admin/apps",
+      "expect": {
+        "status": 200,
+        "body.0.label": "Example application",
+        "body.0.callback": "https://app.example.com/callback",
+        "body.0.audience": "app.example.com",
+        "body.0.id": "$app",
+        "body.0.active": 1,
+        "body.0.expires": "$expires"
+      },
+      "cookie": "$cookie",
+      "counts": {
+        "body": 1
+      }
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/admin/workspaces",
+      "expect": {
+        "status": 200
+      },
+      "cookie": "$cookie",
+      "body": {
+        "label": "Other workspace"
+      },
+      "save": {
+        "other": "body.id"
+      }
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/admin/switch",
+      "expect": {
+        "status": 200
+      },
+      "cookie": "$cookie",
+      "body": {
+        "id": "$other"
+      }
+    },
+    {
+      "op": "call",
+      "method": "GET",
+      "path": "/admin/apps",
+      "expect": {
+        "status": 200
+      },
+      "cookie": "$cookie",
+      "counts": {
+        "body": 0
+      }
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/admin/switch",
+      "expect": {
+        "status": 200
+      },
+      "cookie": "$cookie",
+      "body": {
+        "id": "default"
+      }
+    },
+    {
+      "op": "call",
+      "method": "GET",
+      "path": "/admin/apps",
+      "expect": {
+        "status": 200,
+        "body.0.label": "Example application",
+        "body.0.callback": "https://app.example.com/callback",
+        "body.0.audience": "app.example.com",
+        "body.0.id": "$app",
+        "body.0.active": 1,
+        "body.0.expires": "$expires"
+      },
+      "cookie": "$cookie",
+      "counts": {
+        "body": 1
+      }
+    }
+  ]
+}

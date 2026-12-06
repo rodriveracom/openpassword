@@ -1454,6 +1454,23 @@ article {
 .authentication article {
   padding-inline: 0;
 }
+.application-details-fields {
+  display: grid;
+  gap: 0.5rem;
+  padding: 0.75rem 0;
+}
+.application-details-fields > div {
+  display: grid;
+  grid-template-columns: minmax(7rem, max-content) minmax(0, 1fr);
+  gap: 0.75rem;
+}
+.application-details-fields dt {
+  font-weight: 600;
+}
+.application-details-fields dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
 .panel pre,
 dialog pre,
 pre {

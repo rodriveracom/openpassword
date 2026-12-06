@@ -1,5 +1,6 @@
 'use client'
 import { TeamOverview } from './team-overview'
+import { ApplicationDetails } from './application-details'
 import { PrivateVault } from './private-vault'
 import { HostDirectory } from './host-directory'
 import { usePasskey } from './passkeys-client'
@@ -225,6 +226,9 @@ function ExpiryField({
     </div>
   )
 }
+function readApplications() {
+  return request('admin/apps')
+}
 function Brand() {
   return (
     <div className="brand">
@@ -238,6 +242,9 @@ function Brand() {
 export default function Page() {
   const pathname = usePathname()
   const [navigation, setNavigation] = useState(false)
+  const [applicationDetail, setApplicationDetail] = useState<{ tenant: string; id: string } | null>(
+    null,
+  )
   const [w, W] = useState<Workspace | null>(null)
   const bundle = pathname.startsWith('/bundles/') ? pathname.slice('/bundles/'.length) : ''
   const tab =
@@ -1179,27 +1186,54 @@ export default function Page() {
                     )}
                     {w.role === 'owner' && (
                       <section className="authentication">
-                        <h2>Advanced</h2>
+                        <h2>Identity applications</h2>
                         <p>Let another app use this workspace to sign people in.</p>
                         {btn('Register app', () => show('app'))}
                         {w.apps
                           .filter((a) => includes(a.label, a.audience))
-                          .map((a) => (
-                            <article key={a.id}>
-                              <div className="grow">
-                                <strong>{a.label}</strong>
-                                <small>
-                                  {a.id} · {a.audience}
-                                </small>
+                          .map((a) => {
+                            const expanded =
+                              applicationDetail?.tenant === w.tenant && applicationDetail.id === a.id
+                            const detailId = 'details-' + a.id
+
+                            return (
+                              <div key={a.id}>
+                                <article>
+                                  <div className="grow">
+                                    <strong>{a.label}</strong>
+                                    <small>{a.audience}</small>
+                                  </div>
+                                  <button
+                                    type="button"
+                                    aria-controls={detailId}
+                                    aria-expanded={expanded}
+                                    onClick={() =>
+                                      setApplicationDetail(
+                                        expanded ? null : { tenant: w.tenant, id: a.id },
+                                      )
+                                    }
+                                  >
+                                    {expanded ? 'Hide details' : 'View details'}
+                                  </button>
+                                  {btn(a.active ? 'Suspend' : 'Activate', () =>
+                                    work(async () => {
+                                      await request('admin/apps/' + a.id, { active: !a.active })
+                                      await load()
+                                    }),
+                                  )}
+                                </article>
+                                <div id={detailId} hidden={!expanded}>
+                                  {expanded && (
+                                    <ApplicationDetails
+                                      key={w.tenant + ':' + a.id + ':' + revision}
+                                      id={a.id}
+                                      read={readApplications}
+                                    />
+                                  )}
+                                </div>
                               </div>
-                              {btn(a.active ? 'Suspend' : 'Activate', () =>
-                                work(async () => {
-                                  await request('admin/apps/' + a.id, { active: !a.active })
-                                  await load()
-                                }),
-                              )}
-                            </article>
-                          ))}
+                            )
+                          })}
                       </section>
                     )}
                   </>

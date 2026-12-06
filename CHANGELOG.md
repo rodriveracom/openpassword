@@ -4,6 +4,7 @@
 
 - **A Gemini image route.** A Gemini connection can make images with one allow-listed model, each paid call needing its own approval. The key is sent only in a fixed request header, redirects are refused, and the image is kept as a stored artifact; every kind of stored artifact is now bounded to 256 MiB for each workspace. See [the contract](contracts/v1/README.md#gemini-image-generation).
 - **YouTube playlists and video details.** The Google connection can read videos, list playlists, create private playlists, add a video to a playlist the owner listed on the connection while it reads as private, and edit a video's details. Making a video or playlist public is not offered. See [the contract](contracts/v1/README.md#youtube-playlists-and-video-details).
+- Workspace owners can expand a registered identity application to see its status, ID, audience, callback URL, and expiry.
 
 ## 0.5.3 · 2026-12-05
 
