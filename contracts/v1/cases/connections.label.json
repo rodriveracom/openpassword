@@ -1,0 +1,212 @@
+{
+  "steps": [
+    {
+      "op": "sign_in",
+      "save": {
+        "cookie": "cookie"
+      }
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/admin/connections",
+      "expect": {
+        "status": 200
+      },
+      "cookie": "$cookie",
+      "body": {
+        "provider": "openai",
+        "label": "Original",
+        "external_identity": "example",
+        "secret": "synthetic"
+      },
+      "save": {
+        "connection": "body.connection_id"
+      }
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/admin/grants",
+      "expect": {
+        "status": 200
+      },
+      "cookie": "$cookie",
+      "body": {
+        "label": "Example client",
+        "connection_id": "$connection",
+        "operations": [
+          "openai.chat"
+        ],
+        "hours": 1
+      }
+    },
+    {
+      "op": "call",
+      "method": "GET",
+      "path": "/admin/workspace",
+      "expect": {
+        "status": 200,
+        "body.connections.0.label": "Original"
+      },
+      "cookie": "$cookie",
+      "save": {
+        "grant": "body.grants.0",
+        "revision": "body.connections.0.revision",
+        "visibility": "body.connections.0.visibility"
+      }
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/admin/connections/${connection}/label",
+      "expect": {
+        "status": 401
+      },
+      "body": {
+        "label": "Refused"
+      }
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/admin/connections/${connection}/label",
+      "expect": {
+        "status": 422
+      },
+      "cookie": "$cookie",
+      "body": {
+        "label": "Refused\n"
+      }
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/admin/connections/${connection}/label",
+      "expect": {
+        "status": 422
+      },
+      "cookie": "$cookie",
+      "body": {
+        "label": "Refused",
+        "visibility": "private"
+      }
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/admin/connections/${connection}/label",
+      "expect": {
+        "status": 200,
+        "replayed": false
+      },
+      "cookie": "$cookie",
+      "body": {
+        "label": "  Updated  "
+      },
+      "key": "change-label-example-01"
+    },
+    {
+      "do": "switch"
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/admin/connections/${connection}/label",
+      "expect": {
+        "status": 200,
+        "replayed": true
+      },
+      "cookie": "$cookie",
+      "body": {
+        "label": "  Updated  "
+      },
+      "key": "change-label-example-01"
+    },
+    {
+      "op": "call",
+      "method": "GET",
+      "path": "/admin/workspace",
+      "expect": {
+        "status": 200,
+        "body.connections.0.label": "Updated",
+        "body.connections.0.revision": "$revision",
+        "body.connections.0.visibility": "$visibility",
+        "body.grants.0": "$grant"
+      },
+      "cookie": "$cookie"
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/admin/workspaces",
+      "expect": {
+        "status": 200
+      },
+      "cookie": "$cookie",
+      "body": {
+        "label": "Other"
+      },
+      "save": {
+        "other": "body.id"
+      }
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/admin/switch",
+      "expect": {
+        "status": 200
+      },
+      "cookie": "$cookie",
+      "body": {
+        "id": "$other"
+      }
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/admin/connections/${connection}/label",
+      "expect": {
+        "status": 404
+      },
+      "cookie": "$cookie",
+      "body": {
+        "label": "Refused"
+      }
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/admin/switch",
+      "expect": {
+        "status": 200
+      },
+      "cookie": "$cookie",
+      "body": {
+        "id": "default"
+      }
+    },
+    {
+      "op": "call",
+      "method": "DELETE",
+      "path": "/admin/connections/${connection}",
+      "expect": {
+        "status": 200
+      },
+      "cookie": "$cookie"
+    },
+    {
+      "op": "call",
+      "method": "POST",
+      "path": "/admin/connections/${connection}/label",
+      "expect": {
+        "status": 409
+      },
+      "cookie": "$cookie",
+      "body": {
+        "label": "Refused"
+      }
+    }
+  ]
+}

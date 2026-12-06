@@ -342,7 +342,7 @@ function createService(
       member?.role === 'viewer' &&
       r.method !== 'GET' &&
       !['/admin/logout', '/delegate/confirm'].includes(r.url) &&
-      !/^\/admin\/(intake|connections(?:\/[^/?]+(?:\/(?:sharing|rotate|oauth-refresh))?)?|grants(?:\/[^/?]+)?|approvals\/[^/?]+|oauth\/(google|notion))$/.test(
+      !/^\/admin\/(intake|connections(?:\/[^/?]+(?:\/(?:label|sharing|rotate|oauth-refresh))?)?|grants(?:\/[^/?]+)?|approvals\/[^/?]+|oauth\/(google|notion))$/.test(
         r.url,
       ) &&
       !r.url.startsWith('/profile/') &&
@@ -445,6 +445,24 @@ function createService(
         profileId(s)
     )
   }
+  api.post('/admin/connections/:id/label', async (r) => {
+    const { tenant } = session(r)
+    const c = conn(tenant, id(r))
+    own(r, c.id)
+    if (!c.active) fail(409, 'Connection revoked')
+    const { label } = z
+      .object({
+        label: z.string().refine((value) => !/\p{Cc}/u.test(value)).pipe(name),
+      })
+      .strict()
+      .parse(r.body)
+    if (label !== c.label)
+      tx(() => {
+        run('UPDATE connections SET label=? WHERE tenant=? AND id=?', label, tenant, c.id)
+        event(tenant, 'Connection label updated', c.id)
+      })
+    return { ok: true }
+  })
   api.post('/admin/connections/:id/sharing', async (r) => {
     const s = session(r),
       c = id(r)

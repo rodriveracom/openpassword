@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- People who manage a connection can rename it without changing its sharing, credentials, grants, or pending approvals.
+
 ## 0.5.3 · 2026-12-05
 
 ### Before you upgrade from 0.5.2

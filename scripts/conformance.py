@@ -10,6 +10,7 @@ import argparse
 import glob
 import json
 import os
+import re
 import shlex
 import subprocess
 import sys
@@ -25,6 +26,9 @@ class Failed(Exception):
 
 def field(value, path):
     for part in path.split("."):
+        if isinstance(value, list) and part.isdigit() and int(part) < len(value):
+            value = value[int(part)]
+            continue
         if not isinstance(value, dict) or part not in value:
             raise Failed("reply has no field " + path)
         value = value[part]
@@ -32,10 +36,13 @@ def field(value, path):
 
 
 def fill(value, saved):
-    if isinstance(value, str) and value.startswith("$"):
+    if isinstance(value, str) and value.startswith("$") and not value.startswith("${"):
         if value[1:] not in saved:
             raise Failed("nothing saved as " + value)
         return saved[value[1:]]
+    if isinstance(value, str):
+        # "${name}" inside a longer string, as in a path or a header, inserts a saved value.
+        return re.sub(r"\$\{(\w+)\}", lambda m: str(fill("$" + m.group(1), saved)), value)
     if isinstance(value, dict):
         return {k: fill(v, saved) for k, v in value.items()}
     if isinstance(value, list):
