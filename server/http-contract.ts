@@ -206,6 +206,26 @@ export const httpContract = {
         result: schema(z.array(visibleConnection)),
       }),
     },
+    '/v1/approvals': {
+      get: endpoint('approvals', 'List the approvals this grant asked for', {
+        parameters: [
+          { in: 'query', name: 'key', schema: { type: 'string', minLength: 1, maxLength: 200 } },
+        ],
+        result: schema(
+          z.array(
+            z.object({
+              approval_id: text,
+              state: z.enum(['waiting', 'approved', 'declined', 'executed']),
+              operation_id: text,
+              connection_id: text,
+              idempotency_key: text,
+              decided_at: text.nullable(),
+              line: text,
+            }),
+          ),
+        ),
+      }),
+    },
     '/v1/capabilities': {
       get: endpoint(
         'capabilities',

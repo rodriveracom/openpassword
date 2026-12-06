@@ -43,6 +43,8 @@ A reply is `{"ok": true, "result": ...}` or `{"ok": false, "message": TEXT}`; th
 
 `cases/NAME.json` holds `steps`. A step is a driver request with, optionally, `expect` (fields of the result, compared
 with their JSON type), `counts` (lengths of lists in the result) and `save` (name a field, used later as `"$name"`).
+A string that is `"$name"` becomes the saved value; `${name}` inside a longer string inserts it. A numeric part of a field
+name picks from a list.
 `{"do": "switch"}` closes the writer and opens the same store with the reader. Only codes are compared, never text.
 
 ## Refusal codes
@@ -287,3 +289,21 @@ instead. The provider key never leaves the broker, and a redirect from the provi
   provider reports at the input rate. A grant with an embeddings tariff is refused (422) unless its connection's provider has embeddings and its model is one offered for them, and such a model there takes no other tariff. An embeddings tariff is refused for chat. A model that is offered for embeddings is refused on the chat route. Tariffs without `kind`
   are as before.
 - Each call appears in the consumption view with its input tokens, as chat calls do (`<provider>.embeddings`).
+
+## Approval status
+
+`GET /v1/approvals` authenticates as `GET /v1/connections` does, host proof included, and answers a list of the
+requests the calling grant itself made that waited for a person. Each line has `approval_id` (the `execution_id` of the
+invocation), `state`, `operation_id`, `connection_id`, `idempotency_key`, `decided_at` (a time, or null) and `line`, one
+plain sentence. It carries no preview, digest, account or payload. Newest request first, at most 50. `?key=` (1 to 200
+characters) answers only the request made under that idempotency key; any other query parameter is refused (422).
+
+| state | meaning |
+| --- | --- |
+| `waiting` | Not decided. `decided_at` is null. |
+| `approved` | Approved and not yet run. Invoke again with the same key. |
+| `declined` | Declined. It will not run. |
+| `executed` | Approved and used, whatever the run's outcome. Invoke again with the same key for the recorded result. |
+
+Approvals do not expire. Not listed: runs consumed by a standing draft approval, an undecided or unused request from an
+earlier connection revision (it can no longer run), and a request withdrawn without being declined.
