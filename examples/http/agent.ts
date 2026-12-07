@@ -56,7 +56,7 @@ async function run() {
   const pair = await (
     await checked(await request('/v1/device/authorizations', { device_name: 'HTTP example' }))
   ).json()
-  console.log('Approve request', pair.pairing_id, 'under Access grants at', endpoint.origin)
+  console.log('Give access to request', pair.pairing_id, 'at', endpoint.origin + '/activity')
   while (Date.now() < Date.parse(pair.expires_at)) {
     await delay(pair.interval_seconds * 1000)
     const response = await request('/v1/device/token', { device_code: pair.device_code })

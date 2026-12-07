@@ -1,5 +1,6 @@
 import { companyDemo, capture } from './company-demo.ts'
 import { checkBundles } from './bundle-check.ts'
+import { checkPinnedRequests } from './pinned-check.ts'
 import { captureBoth, checkDialog, checkGoogleSetup, checkScreen, checkWorkspace } from './first-run-check.ts'
 import { newVaultKey, encryptPrivate, importVaultKey } from '../app/private-crypto.ts'
 import { chromium } from 'playwright-core'
@@ -492,6 +493,8 @@ try {
       await p.getByRole('button', { name: 'Lock workspace' }).waitFor()
       // The host connected above asks for several grants; one page, and the fingerprint set up above approves them.
       await checkBundles(p, origin, dir)
+      // The same computer's agent asks for access while /activity is open: pinned, counted and preselected.
+      await checkPinnedRequests(p, origin, dir)
       // Consent in a real browser: passkey approval, form post, and the redirect to the other origin.
       const verifier = 'v'.repeat(43),
         state = 's'.repeat(43)

@@ -17,7 +17,7 @@ import { ProviderDirectory } from './provider-directory'
 import { Appearance } from './appearance'
 import { ItemPicker } from './item-picker'
 import { VaultReader } from './vault-reader'
-import { ActivityFeed } from './activity-feed'
+import { ActivityFeed, watchActivity } from './activity-feed'
 import { usePathname } from 'next/navigation'
 import { Consumption } from './consumption'
 import { ApprovalPreview } from './approval-preview'
@@ -269,6 +269,8 @@ export default function Page() {
     [selected, S] = useState(''),
     [grantId, G] = useState(''),
     [tokens, K] = useState(''),
+    // The agent request chosen from the pinned list on /activity, preselected in Give access.
+    [asked, AQ] = useState(''),
     [checked, C] = useState<string[]>([]),
     [copied, CP] = useState(false)
   const [sourceItem, setSourceItem] = useState<{ id: string; title: string } | null>(null)
@@ -327,8 +329,58 @@ export default function Page() {
       window.removeEventListener('storage', locked)
     }
   }, [])
+  // Off the Activity tab the page still follows activity, so the waiting-request badge on every page updates
+  // within seconds; a burst of events refreshes the workspace once. The Activity tab's own feed does this there.
+  const following = !!w && w.role !== 'viewer' && tab !== 'Activity'
+  useEffect(() => {
+    if (!following) return
+    const controller = new AbortController()
+    let pending: ReturnType<typeof setTimeout> | undefined
+    controller.signal.addEventListener('abort', () => clearTimeout(pending))
+    // The first page also refreshes once: a request made between loading the page and connecting is not missed.
+    watchActivity(controller.signal, (rows, first) => {
+      if ((!first && !rows.length) || pending) return
+      pending = setTimeout(() => {
+        pending = undefined
+        void load().catch(() => {})
+      }, 300)
+    })
+    return () => controller.abort()
+  }, [following, w?.tenant])
+  // What waits for this person: agent requests, writes to approve and deposited keys.
+  const waiting =
+    w && w.role !== 'viewer'
+      ? w.requests.length + w.approvals.length + (w.deposits?.length ?? 0)
+      : 0
+  const seen = useRef<number | null>(null)
+  const [notifying, NP] = useState(() =>
+    typeof Notification === 'undefined' ? 'denied' : Notification.permission,
+  )
+  // The tab's title carries the count, so it shows from another tab; when the count grows while the page is hidden,
+  // a browser notification says so, once the person has turned notifications on here.
+  useEffect(() => {
+    const base = 'OpenPassword · Workspace'
+    document.title = waiting ? '(' + waiting + ') ' + base : base
+    const before = seen.current
+    seen.current = waiting
+    if (
+      before !== null &&
+      waiting > before &&
+      document.hidden &&
+      typeof Notification !== 'undefined' &&
+      Notification.permission === 'granted'
+    )
+      new Notification('OpenPassword', {
+        body:
+          waiting - before === 1
+            ? 'Something new waits for you'
+            : waiting - before + ' new items wait for you',
+        tag: 'openpassword-waiting',
+      })
+  }, [waiting])
   function close() {
     M('')
+    AQ('')
     K('')
     E('')
     CP(false)
@@ -572,6 +624,55 @@ export default function Page() {
   const list = w.connections.filter((c) =>
     includes(c.label, c.identity, w.providers[c.provider].name, c.vault_item?.title || ''),
   )
+  // A deposited key waiting for the owner, as Approvals and the pinned list on /activity show it.
+  const depositCard = (d: DepositView) => (
+    <article key={d.id}>
+      <div className="grow">
+        <strong>Add a {d.provider_name} key</strong>
+        <small>
+          {d.label} · from “{d.host.label || d.host.id}” · fingerprint <code>{d.fingerprint}</code>
+        </small>
+      </div>
+      <a href={'/deposits/' + d.id}>Review</a>
+    </article>
+  )
+  // A provider write waiting for approval, approved or denied in place wherever it is shown.
+  const approvalCard = (a: Approval) => (
+    <article key={a.id}>
+      <div className="grow">
+        <strong>{a.op}</strong>
+        <small>
+          {w.grants.find((g) => g.id === a.actor)?.label} →{' '}
+          {w.connections.find((c) => c.id === a.conn)?.label}
+        </small>
+        <ApprovalPreview value={a.preview} />
+        <div className="actions">
+          {[true, false].map((approve) => (
+            <button
+              key={String(approve)}
+              disabled={busy}
+              onClick={() =>
+                work(async () => {
+                  await request('admin/approvals/' + a.id, {
+                    approve,
+                    ...(a.op === 'loops.contacts.import_chunk'
+                      ? {
+                          shown_manifest_sha256: (a.preview as { manifest_sha256: string })
+                            .manifest_sha256,
+                        }
+                      : {}),
+                  })
+                  await load()
+                })
+              }
+            >
+              {approve ? 'Approve request' : 'Deny'}
+            </button>
+          ))}
+        </div>
+      </div>
+    </article>
+  )
   const btn = (text: string, fn: () => void) => (
     <button type="button" onClick={fn}>
       {text}
@@ -658,6 +759,11 @@ export default function Page() {
                 {t}
                 {t === 'Approvals' && w.approvals.length + (w.deposits?.length ?? 0) > 0 && (
                   <b>{w.approvals.length + (w.deposits?.length ?? 0)}</b>
+                )}
+                {t === 'Activity' && w.role !== 'viewer' && w.requests.length > 0 && (
+                  <b aria-label={w.requests.length + ' agent requests waiting'}>
+                    {w.requests.length}
+                  </b>
                 )}
               </a>
             ))}
@@ -1046,60 +1152,10 @@ export default function Page() {
                       </p>
                     </div>
                   ))}
-                {tab === 'Approvals' &&
-                  (w.deposits ?? []).map((d) => (
-                    <article key={d.id}>
-                      <div className="grow">
-                        <strong>Add a {d.provider_name} key</strong>
-                        <small>
-                          {d.label} · from “{d.host.label || d.host.id}” · fingerprint{' '}
-                          <code>{d.fingerprint}</code>
-                        </small>
-                      </div>
-                      <a href={'/deposits/' + d.id}>Review</a>
-                    </article>
-                  ))}
+                {tab === 'Approvals' && (w.deposits ?? []).map(depositCard)}
                 {tab === 'Approvals' &&
                   (w.approvals.length || w.deposits?.length ? (
-                    w.approvals
-                      .filter((a) => includes(a.op, a.id))
-                      .map((a) => (
-                        <article key={a.id}>
-                          <div className="grow">
-                            <strong>{a.op}</strong>
-                            <small>
-                              {w.grants.find((g) => g.id === a.actor)?.label} →{' '}
-                              {w.connections.find((c) => c.id === a.conn)?.label}
-                            </small>
-                            <ApprovalPreview value={a.preview} />
-                            <div className="actions">
-                              {[true, false].map((approve) => (
-                                <button
-                                  key={String(approve)}
-                                  disabled={busy}
-                                  onClick={() =>
-                                    work(async () => {
-                                      await request('admin/approvals/' + a.id, {
-                                        approve,
-                                        ...(a.op === 'loops.contacts.import_chunk'
-                                          ? {
-                                              shown_manifest_sha256: (
-                                                a.preview as { manifest_sha256: string }
-                                              ).manifest_sha256,
-                                            }
-                                          : {}),
-                                      })
-                                      await load()
-                                    })
-                                  }
-                                >
-                                  {approve ? 'Approve request' : 'Deny'}
-                                </button>
-                              ))}
-                            </div>
-                          </div>
-                        </article>
-                      ))
+                    w.approvals.filter((a) => includes(a.op, a.id)).map(approvalCard)
                   ) : (
                     <div className="empty">
                       <ShieldCheck />
@@ -1270,7 +1326,41 @@ export default function Page() {
                     )}
                   </>
                 )}
-                {tab === 'Activity' && <ActivityFeed key={w.tenant} query={q} />}
+                {tab === 'Activity' &&
+                  w.role !== 'viewer' &&
+                  w.requests.length + w.approvals.length + (w.deposits?.length ?? 0) > 0 && (
+                    <section className="authentication pinned" aria-labelledby="waiting-heading">
+                      <h2 id="waiting-heading">Waiting for you</h2>
+                      {notifying === 'default' &&
+                        btn(
+                          'Notify me when something new waits',
+                          () => void Notification.requestPermission().then(NP),
+                        )}
+                      {w.requests.map((r) => (
+                        <article key={r.id}>
+                          <div className="grow">
+                            <strong>{r.label} asks for access</strong>
+                            <small>
+                              From {r.host} · request {r.id}
+                            </small>
+                          </div>
+                          {btn('Give ' + r.label + ' access', () => {
+                            show('grant')
+                            AQ(r.id)
+                          })}
+                        </article>
+                      ))}
+                      {(w.deposits ?? []).map(depositCard)}
+                      {w.approvals.map(approvalCard)}
+                    </section>
+                  )}
+                {tab === 'Activity' && (
+                  <ActivityFeed
+                    key={w.tenant}
+                    query={q}
+                    onNew={() => void load().catch(() => {})}
+                  />
+                )}
               </section>
             </>
           )}
@@ -1821,7 +1911,7 @@ export default function Page() {
                 {w.managed_hosts ? (
                   <label>
                     Which agent request (Required)
-                    <select name="host_request" required defaultValue="">
+                    <select name="host_request" required defaultValue={asked}>
                       <option value="">Choose a waiting request</option>
                       {w.requests.map((r) => (
                         <option key={r.id} value={r.id}>
