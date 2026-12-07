@@ -422,6 +422,7 @@ export const providers: Record<string, Provider> = {
       ['openai', 'OpenAI', 'https://api.openai.com/v1'],
       ['openrouter', 'OpenRouter', 'https://openrouter.ai/api/v1'],
       ['moonshot', 'Moonshot', 'https://api.moonshot.ai/v1'],
+      ['nebius', 'Nebius Token Factory', 'https://api.tokenfactory.nebius.com/v1'],
     ].map(([id, name, origin]) => [
       id,
       provider(

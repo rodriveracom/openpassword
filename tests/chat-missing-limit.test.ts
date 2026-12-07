@@ -166,11 +166,15 @@ test('the field each provider takes', async (t) => {
   assert.equal((await moonshot({ model, messages })).statusCode, 200)
   assert.equal(JSON.parse(b.sent[1]).max_completion_tokens, 100)
   assert.equal('max_tokens' in JSON.parse(b.sent[1]), false)
+  const nebius = await b.grant('nebius', true)
+  assert.equal((await nebius({ model, messages })).statusCode, 200)
+  assert.equal(JSON.parse(b.sent[2]).max_tokens, 100)
+  assert.equal('max_completion_tokens' in JSON.parse(b.sent[2]), false)
   // Nothing says reasoning is inside that bound there, so the allowance is reserved on top.
   assert.ok(b.reserved() >= 2200, String(b.reserved()))
   const catalogue = loadRegistry('registry/vendors')
   assert.deepEqual(
-    ['openai', 'openrouter', 'moonshot'].filter(
+    ['openai', 'openrouter', 'moonshot', 'nebius'].filter(
       (id) => catalogue.vendors.get(id)!.endpoints.chat.max_tokens_param === 'max_completion_tokens',
     ),
     completionLimitProviders,

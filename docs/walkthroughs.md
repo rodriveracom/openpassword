@@ -105,7 +105,7 @@ The MCP connection gives the agent tools. The coding client continues to use its
 
 ## Route a model request
 
-OpenPassword routes each model grant to **one provider connection and one exact model ID**. Supported upstreams are OpenAI, OpenRouter, and Moonshot. Clients can discover their authorized model through `GET /v1/models` and use `POST /v1/chat/completions` for text, streaming responses, and tool calls.
+OpenPassword routes each model grant to **one provider connection and one exact model ID**. Supported upstreams are OpenAI, OpenRouter, Moonshot, and Nebius Token Factory. Clients can discover their authorized model through `GET /v1/models` and use `POST /v1/chat/completions` for text, streaming responses, and tool calls.
 
 **On a new installation** (host-bound grants), a copied token alone is refused. Enroll the machine and run `openpassword pair` as in [2a](#2a-new-installation-enroll-the-machine-then-pair), approving a grant for `openai.chat` with a model, then use `openpassword models` and `openpassword chat`, or the [host-signed HTTP example](http-api.md#try-the-api) with `node examples/http/agent.ts chat`.
 

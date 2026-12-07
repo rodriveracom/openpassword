@@ -1861,7 +1861,7 @@ function createService(
       fail(403, 'Owner and unsent draft operation required')
     if (b.model_lease) {
       if (
-        !['openai', 'openrouter', 'moonshot', 'remote_gateway'].includes(provider) ||
+        !['openai', 'openrouter', 'moonshot', 'nebius', 'remote_gateway'].includes(provider) ||
         !b.operations.includes(provider + '.chat')
       )
         fail(422, 'Model lease requires a chat operation')

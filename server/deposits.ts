@@ -15,6 +15,7 @@ export const depositProviders: ReadonlySet<string> = new Set([
   'openai',
   'openrouter',
   'moonshot',
+  'nebius',
   'kit',
   'loops',
   'hubspot',
