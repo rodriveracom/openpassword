@@ -50,6 +50,7 @@ export class LocalAgent {
     args: Record<string, unknown>,
     requestKey: string,
     expect?: { external_identity: string; connection_revision: string },
+    connector_revision?: string,
   ) {
     return this.call(
       ['invoke-json'],
@@ -59,6 +60,7 @@ export class LocalAgent {
         arguments: args,
         idempotency_key: requestKey,
         expect,
+        connector_revision,
       }),
     )
   }

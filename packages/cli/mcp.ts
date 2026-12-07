@@ -68,6 +68,11 @@ export async function serve(client: () => Promise<OpenPassword>) {
         operation_id: z.string().min(1),
         arguments: z.record(z.string(), z.unknown()),
         idempotency_key: z.string().min(1),
+        connector_revision: z
+          .string()
+          .min(1)
+          .optional()
+          .describe('The connector revision the caller expects; another one is refused.'),
         expect: z
           .object({ external_identity: z.string().min(1), connection_revision: z.string().min(1) })
           .optional()
@@ -80,7 +85,14 @@ export async function serve(client: () => Promise<OpenPassword>) {
       result(
         await (
           await client()
-        ).invoke(b.connection_id, b.operation_id, b.arguments, b.idempotency_key, b.expect),
+        ).invoke(
+          b.connection_id,
+          b.operation_id,
+          b.arguments,
+          b.idempotency_key,
+          b.expect,
+          b.connector_revision,
+        ),
       ),
   )
   await server.connect(new StdioServerTransport())

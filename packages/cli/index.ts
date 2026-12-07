@@ -569,6 +569,7 @@ async function main() {
         operation_id: field,
         arguments: z.record(z.string(), z.unknown()),
         idempotency_key: field,
+        connector_revision: field.optional(),
         expect: z
           .object({ external_identity: field, connection_revision: field })
           .strict()
@@ -586,6 +587,7 @@ async function main() {
           b.arguments,
           b.idempotency_key,
           b.expect,
+          b.connector_revision,
         ),
       ),
     )

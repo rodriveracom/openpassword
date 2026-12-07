@@ -107,6 +107,17 @@ test('local harness launchers preserve profiles, exact connection binding and re
     JSON.stringify(await client.operation('github.user.get', {}, 'node-local-test')),
     /fixture/,
   )
+  // A stated connector revision reaches the broker, which refuses one it does not run.
+  await assert.rejects(
+    client.invoke(c, 'github.user.get', {}, 'node-revision-other', undefined, 'github.other@9'),
+    /Broker returned 400/,
+  )
+  assert.match(
+    JSON.stringify(
+      await client.invoke(c, 'github.user.get', {}, 'node-revision-one', undefined, '1'),
+    ),
+    /"connector_revision"/,
+  )
   if (process.env.OPENPASSWORD_FRAMEWORK_PYTHON) {
     assert.match(
       await run(

@@ -206,13 +206,17 @@ export class OpenPassword {
     args: Record<string, unknown>,
     idempotency_key: string,
     expect?: { external_identity: string; connection_revision: string },
+    connector_revision?: string,
   ) {
+    // Refused here as the command line and MCP refuse it: an empty revision would be dropped and the call unpinned.
+    if (connector_revision === '') return Promise.reject(Error('connector_revision must not be empty'))
     return this.request('/v1/operations/' + encodeURIComponent(operation_id) + ':invoke', {
       connection_id,
       operation_id,
       arguments: args,
       idempotency_key,
       ...(expect ? { expect } : {}),
+      ...(connector_revision === undefined ? {} : { connector_revision }),
     })
   }
 
