@@ -144,7 +144,21 @@ test('two hosts, distinct agent approvals, host and agent revocation, private ow
   assert.equal((await a.call('/v1/hosts/self')).json().host_id, a.id)
   assert.equal((await a.call('/v1/whoami')).statusCode, 401)
   const enrollAgent = async (host: typeof a, label: string) => {
+    const before = (await send('/admin/activity?wait=0', undefined, owner)).json().cursor
     const pair = (await host.call('/v1/device/authorizations', { device_name: label })).json()
+    // A request from an enrolled computer lasts a day and shows in the owner's activity.
+    const left = Date.parse(pair.expires_at) - Date.now()
+    assert.ok(left > 23.9 * 3600000 && left <= 24 * 3600000, pair.expires_at)
+    const seen = (await send('/admin/activity?wait=0&after=' + before, undefined, owner)).json()
+    assert.ok(
+      seen.events.some(
+        (e: { action: string; subject: string; actor: string }) =>
+          e.action === 'Agent access requested' &&
+          e.subject === pair.pairing_id &&
+          e.actor === host.id,
+      ),
+      JSON.stringify(seen.events),
+    )
     const body = { device_code: pair.device_code }
     assert.equal((await host.call('/v1/device/token', body)).statusCode, 428)
     assert.equal(
@@ -160,6 +174,20 @@ test('two hosts, distinct agent approvals, host and agent revocation, private ow
   const one = await enrollAgent(a, 'Codex'),
     two = await enrollAgent(a, 'Claude'),
     three = await enrollAgent(b, 'Codex')
+  // Each computer has at most ten requests waiting; the eleventh is refused before it is stored or logged.
+  for (let i = 0; i < 10; i++)
+    assert.equal(
+      (await b.call('/v1/device/authorizations', { device_name: 'waiting ' + i })).statusCode,
+      200,
+    )
+  const full = (await send('/admin/activity?wait=0', undefined, owner)).json().cursor
+  const refused = await b.call('/v1/device/authorizations', { device_name: 'one too many' })
+  assert.equal(refused.statusCode, 409, refused.body)
+  assert.deepEqual((await send('/admin/activity?wait=0&after=' + full, undefined, owner)).json().events, [])
+  assert.equal(
+    (await a.call('/v1/device/authorizations', { device_name: 'other computer' })).statusCode,
+    200,
+  )
   const who = '/v1/whoami',
     headers = a.signed(who, undefined, one.access_token)
   assert.equal((await send(who, undefined, headers)).statusCode, 200)
