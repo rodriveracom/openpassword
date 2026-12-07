@@ -106,6 +106,9 @@ function connectorRevision(provider: string, op: string) {
 // OPENPASSWORD_TRUST_PROXY: comma-separated IP addresses or CIDR ranges of reverse proxies whose X-Forwarded-For is
 // believed (for example 127.0.0.1). Unset means no proxy is trusted. Wildcards, hop counts and any range that
 // would trust the whole internet are refused, so a typo cannot let a client choose its own address.
+// Agent access requests: one from an enrolled computer lasts a day, and each computer has at most this many waiting.
+export const pairLimits = { hostLifetimeMs: 24 * 3600000, codeLifetimeMs: 600000, hostWaiting: 10 }
+
 export function trustedProxies(value: string | undefined) {
   if (value === undefined || value.trim() === '') return undefined
   const list = value.split(',').map((x) => x.trim())
@@ -1804,13 +1807,32 @@ function createService(
     const label = z.object({ device_name: name }).parse(r.body).device_name,
       code = opaque(),
       u = randomBytes(5).toString('hex').toUpperCase(),
-      p = randomUUID(),
-      exp = now() + 600000
+      p = randomUUID()
     const host = hostAccess.identity(r)
+    // A request from an enrolled computer waits for its workspace owner, who may not be looking: it lasts a day and is
+    // logged in that workspace's activity, as that computer, which wakes an open /activity page. A bare device code
+    // belongs to no workspace yet, so it stays short.
+    const exp = now() + (host ? pairLimits.hostLifetimeMs : pairLimits.codeLifetimeMs)
+    if (host) actor(String(host.id))
     tx(() => {
       run('DELETE FROM pairs WHERE expires<=?', now())
+      // A day-long request is bounded per computer, checked before anything is stored or logged.
+      if (
+        host &&
+        Number(
+          get(
+            'SELECT count(*) AS n FROM host_pairs hp JOIN pairs p ON p.id=hp.pair WHERE hp.host=? AND p.expires>? AND p.grant_id IS NULL AND p.id NOT IN (SELECT pair FROM bundle_lines)',
+            String(host.id),
+            now(),
+          )?.n,
+        ) >= pairLimits.hostWaiting
+      )
+        fail(409, 'This computer already has ' + pairLimits.hostWaiting + ' agent access requests waiting for the owner')
       run('INSERT INTO pairs VALUES(?,?,?,?,?,NULL)', p, digest(code), digest(u), label, exp)
-      if (host) run('INSERT INTO host_pairs VALUES(?,?)', p, String(host.id))
+      if (host) {
+        run('INSERT INTO host_pairs VALUES(?,?)', p, String(host.id))
+        event(String(host.tenant), 'Agent access requested', p)
+      }
     })
     return {
       pairing_id: p,

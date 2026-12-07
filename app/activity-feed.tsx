@@ -2,7 +2,8 @@
 import { useEffect, useState } from 'react'
 
 type Event = { id: number; action: string; actor: string; subject: string; at: number }
-export function ActivityFeed({ query }: { query: string }) {
+// onNew runs when events arrive after the first page, so the rest of the page can refresh what it shows.
+export function ActivityFeed({ query, onNew }: { query: string; onNew?: () => void }) {
   const [events, setEvents] = useState<Event[]>([])
   const [status, setStatus] = useState('Connecting…')
   useEffect(() => {
@@ -28,6 +29,7 @@ export function ActivityFeed({ query }: { query: string }) {
           }
           const page = await response.json()
           if (signal.aborted) return
+          if (cursor !== undefined && page.events.length) onNew?.()
           cursor = page.cursor
           const rows: Event[] = page.events.reverse()
           if (rows.length) setEvents((previous) => [...rows, ...previous].slice(0, 100))

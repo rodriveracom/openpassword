@@ -269,6 +269,8 @@ export default function Page() {
     [selected, S] = useState(''),
     [grantId, G] = useState(''),
     [tokens, K] = useState(''),
+    // The agent request chosen from the pinned list on /activity, preselected in Give access.
+    [asked, AQ] = useState(''),
     [checked, C] = useState<string[]>([]),
     [copied, CP] = useState(false)
   const [sourceItem, setSourceItem] = useState<{ id: string; title: string } | null>(null)
@@ -329,6 +331,7 @@ export default function Page() {
   }, [])
   function close() {
     M('')
+    AQ('')
     K('')
     E('')
     CP(false)
@@ -658,6 +661,11 @@ export default function Page() {
                 {t}
                 {t === 'Approvals' && w.approvals.length + (w.deposits?.length ?? 0) > 0 && (
                   <b>{w.approvals.length + (w.deposits?.length ?? 0)}</b>
+                )}
+                {t === 'Activity' && w.role !== 'viewer' && w.requests.length > 0 && (
+                  <b aria-label={w.requests.length + ' agent requests waiting'}>
+                    {w.requests.length}
+                  </b>
                 )}
               </a>
             ))}
@@ -1270,7 +1278,46 @@ export default function Page() {
                     )}
                   </>
                 )}
-                {tab === 'Activity' && <ActivityFeed key={w.tenant} query={q} />}
+                {tab === 'Activity' &&
+                  w.role !== 'viewer' &&
+                  w.requests.length + w.approvals.length + (w.deposits?.length ?? 0) > 0 && (
+                    <section className="authentication pinned" aria-labelledby="waiting-heading">
+                      <h2 id="waiting-heading">Waiting for you</h2>
+                      {w.requests.map((r) => (
+                        <article key={r.id}>
+                          <div className="grow">
+                            <strong>{r.label} asks for access</strong>
+                            <small>
+                              From {r.host} · request {r.id}
+                            </small>
+                          </div>
+                          {btn('Give ' + r.label + ' access', () => {
+                            show('grant')
+                            AQ(r.id)
+                          })}
+                        </article>
+                      ))}
+                      {w.approvals.length + (w.deposits?.length ?? 0) > 0 && (
+                        <article>
+                          <div className="grow">
+                            <strong>
+                              {w.approvals.length + (w.deposits?.length ?? 0)} waiting for your
+                              approval
+                            </strong>
+                            <small>Provider writes and deposited keys</small>
+                          </div>
+                          {btn('Review approvals', () => go('Approvals'))}
+                        </article>
+                      )}
+                    </section>
+                  )}
+                {tab === 'Activity' && (
+                  <ActivityFeed
+                    key={w.tenant}
+                    query={q}
+                    onNew={() => void load().catch(() => {})}
+                  />
+                )}
               </section>
             </>
           )}
@@ -1821,7 +1868,7 @@ export default function Page() {
                 {w.managed_hosts ? (
                   <label>
                     Which agent request (Required)
-                    <select name="host_request" required defaultValue="">
+                    <select name="host_request" required defaultValue={asked}>
                       <option value="">Choose a waiting request</option>
                       {w.requests.map((r) => (
                         <option key={r.id} value={r.id}>
