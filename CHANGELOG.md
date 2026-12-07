@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- **Agent requests wait at the top of Activity.** A request from an enrolled computer appears under **Waiting for you** on the Activity page as it arrives, the Activity tab counts waiting requests, and **Give … access** opens the form with that request already chosen. `openpassword pair` now says to give access at the Activity page.
+- **The waiting-request count is live on every page.** While a page other than Activity is open, the count on the Activity tab follows new agent requests within seconds, without a reload.
+- **Approve provider writes from Activity.** Writes waiting for approval appear under **Waiting for you** with their preview and **Approve request** / **Deny**, as on Approvals; deposited keys are listed there with their fingerprint and a **Review** link.
+
 ## 0.5.5 · 2026-12-07
 
 ### Before you upgrade from 0.5.4
