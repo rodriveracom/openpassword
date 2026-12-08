@@ -8,6 +8,7 @@
 - LinkedIn approvals show the complete post commentary, requested author, visibility, distribution and publication state. The exact request remains available in the approval details.
 - **Read selected Telegram and WhatsApp messages.** Telegram reads return bounded updates from approved chats. WhatsApp reads list or fetch messages by direction for the configured sender. See [the connector contracts](contracts/v1/README.md#connector-reads).
 - **Rename a connection.** People who manage a connection can rename it without changing its sharing, credentials, grants, or pending approvals.
+- **Send WhatsApp template messages.** `twilio.messages.send_template` sends a template the owner listed on the connection, from its configured sender, after the owner approves it. A grant's new `send_limit` caps WhatsApp sends per day. See [the connector contracts](contracts/v1/README.md#whatsapp-template-sends).
 
 ## 0.5.5 · 2026-12-07
 

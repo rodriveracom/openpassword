@@ -47,6 +47,59 @@ export function ApprovalPreview({ operation, value }: { operation: string; value
       </section>
     )
   }
+  const template = whatsappTemplate(operation, value)
+  if (template) {
+    return (
+      <section>
+        <strong>Send a WhatsApp template message</strong>
+        <dl className="[&>dt]:font-semibold [&>dd]:mb-3">
+          <dt>From</dt>
+          <dd>
+            <bdi>{template.from}</bdi>
+          </dd>
+          <dt>To</dt>
+          <dd>
+            <bdi>{template.to}</bdi>
+          </dd>
+          <dt>Template</dt>
+          <dd>
+            {template.name ? (
+              <>
+                <bdi>{template.name}</bdi> · <bdi>{template.content_sid}</bdi>
+              </>
+            ) : (
+              <bdi>{template.content_sid}</bdi>
+            )}
+            <br />
+            <small>Listed by you on this connection</small>
+          </dd>
+          <dt>Variables</dt>
+          <dd>
+            {template.variables.length ? (
+              <dl className="[&>dt]:font-mono [&>dd]:mb-1">
+                {template.variables.map(([name, text]) => (
+                  <div key={name}>
+                    <dt>{name}</dt>
+                    <dd>
+                      <pre>
+                        <bdi>{text}</bdi>
+                      </pre>
+                    </dd>
+                  </div>
+                ))}
+              </dl>
+            ) : (
+              'None'
+            )}
+          </dd>
+        </dl>
+        <details>
+          <summary>Review exact request</summary>
+          <pre>{JSON.stringify(value, null, 2)}</pre>
+        </details>
+      </section>
+    )
+  }
   const object = value as {
     snapshot?: {
       schema: string
@@ -159,4 +212,23 @@ export function ApprovalPreview({ operation, value }: { operation: string; value
       </details>
     </section>
   )
+}
+
+// A template send shows who it is from and to, the template and every variable, in a stable order.
+function whatsappTemplate(operation: string, value: unknown) {
+  if (operation !== 'twilio.messages.send_template' || !value || typeof value !== 'object') return null
+  const v = value as Record<string, unknown>
+  if (typeof v.from !== 'string' || typeof v.to !== 'string' || typeof v.content_sid !== 'string')
+    return null
+  const vars = v.variables ?? {}
+  if (!vars || typeof vars !== 'object' || Array.isArray(vars)) return null
+  const pairs = Object.entries(vars)
+  if (pairs.some(([, text]) => typeof text !== 'string')) return null
+  return {
+    from: v.from,
+    to: v.to,
+    content_sid: v.content_sid,
+    name: typeof v.template_name === 'string' ? v.template_name : null,
+    variables: (pairs as [string, string][]).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
+  }
 }

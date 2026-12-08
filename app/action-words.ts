@@ -132,6 +132,7 @@ export const actionWords: Record<string, string> = {
   'twilio.outbound_list': 'List WhatsApp delivery records for a recipient',
   'twilio.outbound_get': 'Read one WhatsApp delivery record',
   'twilio.messages.send': 'Send a text message',
+  'twilio.messages.send_template': 'Send a WhatsApp template message',
   'bluesky.profile': 'Read a Bluesky profile',
   'bluesky.timeline': 'Read the Bluesky timeline',
   'bluesky.feed': 'Read a Bluesky feed',

@@ -1,0 +1,151 @@
+{
+  "steps": [
+    {
+      "op": "connector_setup",
+      "setup": {
+        "now": "2026-01-01T12:00:00Z",
+        "account_id": "ACaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "operations": [
+          "twilio.messages.send_template"
+        ],
+        "templates": [
+          "template:HX00000000000000000000000000000001=Appointment reminder",
+          "template:HX00000000000000000000000000000002"
+        ],
+        "configured_sender": "whatsapp:+12025550100",
+        "send_limit": 5
+      }
+    },
+    {
+      "op": "connector_call",
+      "operation": "twilio.messages.send_template",
+      "arguments": {
+        "to": "whatsapp:+12025550101",
+        "content_sid": "HX00000000000000000000000000000001",
+        "variables": {
+          "2": "Tuesday",
+          "1": "Ada"
+        }
+      },
+      "provider_responses": [
+        {
+          "status": 201,
+          "body": {
+            "sid": "SM00000000000000000000000000000001",
+            "status": "queued"
+          }
+        }
+      ],
+      "approve": true,
+      "key": "first",
+      "expect": {
+        "status": 200,
+        "outcome": "confirmed",
+        "approval_required": true,
+        "result": {
+          "message_sid": "SM00000000000000000000000000000001",
+          "status": "queued",
+          "confirmation_digest": "sha256:0985b9fee5f74de77c25bad15620fcf9a3cd870ce5093e1b1668b46979b789f4"
+        },
+        "provider_requests": [
+          {
+            "method": "POST",
+            "path": "/2010-04-01/Accounts/ACaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/Messages.json",
+            "form": {
+              "From": "whatsapp:+12025550100",
+              "To": "whatsapp:+12025550101",
+              "ContentSid": "HX00000000000000000000000000000001",
+              "ContentVariables": "{\"1\":\"Ada\",\"2\":\"Tuesday\"}"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "op": "connector_call",
+      "operation": "twilio.messages.send_template",
+      "arguments": {
+        "to": "whatsapp:+12025550101",
+        "content_sid": "HX00000000000000000000000000000002"
+      },
+      "provider_responses": [
+        {
+          "status": 201,
+          "body": {
+            "sid": "SM00000000000000000000000000000002",
+            "status": "accepted"
+          }
+        }
+      ],
+      "approve": true,
+      "expect": {
+        "outcome": "confirmed",
+        "approval_required": true,
+        "result": {
+          "message_sid": "SM00000000000000000000000000000002",
+          "status": "accepted",
+          "confirmation_digest": "sha256:432425253f0cba2ced38a14ffbcfaecafd850658e734c81e1f86b9ea67a78b93"
+        },
+        "provider_requests": [
+          {
+            "method": "POST",
+            "path": "/2010-04-01/Accounts/ACaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/Messages.json",
+            "form": {
+              "From": "whatsapp:+12025550100",
+              "To": "whatsapp:+12025550101",
+              "ContentSid": "HX00000000000000000000000000000002"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "op": "connector_call",
+      "operation": "twilio.messages.send_template",
+      "arguments": {
+        "to": "whatsapp:+12025550101",
+        "content_sid": "HX00000000000000000000000000000001",
+        "variables": {
+          "2": "Tuesday",
+          "1": "Ada"
+        }
+      },
+      "provider_responses": [],
+      "approve": true,
+      "key": "first",
+      "expect": {
+        "outcome": "confirmed",
+        "approval_required": false,
+        "replayed": true,
+        "provider_requests": [],
+        "result.message_sid": "SM00000000000000000000000000000001"
+      }
+    },
+    {
+      "op": "connector_call",
+      "operation": "twilio.messages.send_template",
+      "arguments": {
+        "to": "whatsapp:+12025550101",
+        "content_sid": "HX00000000000000000000000000000001"
+      },
+      "provider_responses": [
+        {
+          "status": 201,
+          "body": {
+            "sid": "MM0A0A0A0A0A0A0A0A0A0A0A0A0A0A0A0A",
+            "status": "queued"
+          }
+        }
+      ],
+      "approve": true,
+      "expect": {
+        "outcome": "confirmed",
+        "result": {
+          "message_sid": "MM0A0A0A0A0A0A0A0A0A0A0A0A0A0A0A0A",
+          "status": "queued",
+          "confirmation_digest": "sha256:828e506e167d4fb41cbea0e34f65e4a371edcb46651a9836f62ebd5547988dd0"
+        }
+      }
+    }
+  ]
+}

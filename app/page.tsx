@@ -21,6 +21,7 @@ import { ActivityFeed } from './activity-feed'
 import { usePathname } from 'next/navigation'
 import { Consumption } from './consumption'
 import { ApprovalPreview } from './approval-preview'
+import { grantSendLimit, templateSendAction, whatsappSendActions } from './send-limit'
 import { sealInput } from './intake'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import {
@@ -489,6 +490,7 @@ export default function Page() {
           )
         if (f.budget && inputOnly && f.output_rate)
           throw Error('An input-only price has no output rate. Leave that field empty.')
+        const sendLimit = grantSendLimit(checked, f.send_limit)
         const a = await request('admin/grants', {
           host_request: f.host_request || undefined,
           connection_id: grantId,
@@ -498,6 +500,7 @@ export default function Page() {
           enrollment: f.delivery === 'enroll' && !f.user_code,
           ...(f.user_code ? { user_code: f.user_code } : {}),
           ...(f.draft_limit ? { draft_limit: Number(f.draft_limit) } : {}),
+          ...sendLimit,
           ...(f.model
             ? {
                 model_lease: {
@@ -1751,6 +1754,26 @@ export default function Page() {
                       </small>
                     </label>
                   )}
+                {checked.some((op) => whatsappSendActions.includes(op)) && (
+                  <label>
+                    WhatsApp messages it may send each day (
+                    {checked.includes(templateSendAction) ? 'Required' : 'Optional'})
+                    <input
+                      name="send_limit"
+                      type="number"
+                      min={checked.includes(templateSendAction) ? 1 : 0}
+                      max="1000"
+                      required={checked.includes(templateSendAction)}
+                    />
+                    <small>
+                      Template and text messages count together, per day (UTC), and you still approve
+                      each one.{' '}
+                      {checked.includes(templateSendAction)
+                        ? 'Template messages are never sent without this limit.'
+                        : 'Leave empty for no daily limit.'}
+                    </small>
+                  </label>
+                )}
                 <label>
                   How long, in hours (Required)
                   <input type="number" min="1" max="720" defaultValue="24" name="hours" required />

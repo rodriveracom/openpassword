@@ -1,0 +1,124 @@
+{
+  "steps": [
+    {
+      "op": "connector_setup",
+      "setup": {
+        "now": "2026-01-01T12:00:00Z",
+        "account_id": "ACaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "operations": [
+          "twilio.messages.send_template"
+        ],
+        "templates": [
+          "template:HX00000000000000000000000000000001=Appointment reminder",
+          "template:HX00000000000000000000000000000002"
+        ],
+        "configured_sender": "whatsapp:+12025550100",
+        "send_limit": 10
+      }
+    },
+    {
+      "op": "connector_call",
+      "operation": "twilio.messages.send_template",
+      "arguments": {
+        "to": "whatsapp:+12025550101",
+        "content_sid": "HX00000000000000000000000000000001"
+      },
+      "provider_responses": [
+        {
+          "status": 400,
+          "body": {
+            "code": 21656,
+            "message": "provider text"
+          }
+        }
+      ],
+      "approve": true,
+      "expect": {
+        "outcome": "failed_safe",
+        "refusal": "twilio_request_refused",
+        "result": null
+      }
+    },
+    {
+      "op": "connector_call",
+      "operation": "twilio.messages.send_template",
+      "arguments": {
+        "to": "whatsapp:+12025550101",
+        "content_sid": "HX00000000000000000000000000000001"
+      },
+      "provider_responses": [
+        {
+          "status": 401,
+          "body": {
+            "code": 20003
+          }
+        }
+      ],
+      "approve": true,
+      "expect": {
+        "outcome": "failed_safe",
+        "refusal": "twilio_credential_refused"
+      }
+    },
+    {
+      "op": "connector_call",
+      "operation": "twilio.messages.send_template",
+      "arguments": {
+        "to": "whatsapp:+12025550101",
+        "content_sid": "HX00000000000000000000000000000001"
+      },
+      "provider_responses": [
+        {
+          "status": 500,
+          "body": {}
+        }
+      ],
+      "approve": true,
+      "expect": {
+        "outcome": "ambiguous",
+        "refusal": "provider_unavailable",
+        "result": null
+      }
+    },
+    {
+      "op": "connector_call",
+      "operation": "twilio.messages.send_template",
+      "arguments": {
+        "to": "whatsapp:+12025550101",
+        "content_sid": "HX00000000000000000000000000000001"
+      },
+      "provider_responses": [
+        {
+          "status": 201,
+          "body": {
+            "sid": "SMnot-a-sid",
+            "status": "queued"
+          }
+        }
+      ],
+      "approve": true,
+      "key": "unreadable",
+      "expect": {
+        "outcome": "ambiguous",
+        "refusal": "provider_answer_unreadable",
+        "result": null
+      }
+    },
+    {
+      "op": "connector_call",
+      "operation": "twilio.messages.send_template",
+      "arguments": {
+        "to": "whatsapp:+12025550101",
+        "content_sid": "HX00000000000000000000000000000001"
+      },
+      "provider_responses": [],
+      "approve": true,
+      "key": "unreadable",
+      "expect": {
+        "outcome": "ambiguous",
+        "replayed": true,
+        "provider_requests": []
+      }
+    }
+  ]
+}
