@@ -5,6 +5,7 @@
 ### Changes
 
 - **`make doctor`.** It says which required and optional tools this machine has, and installs nothing.
+- **Workspaces in the owner's order.** The owner can rename a workspace (`POST /admin/workspaces/{id}` `{label}`) and set the order of all of them at once (`POST /admin/workspaces/order` `{ids}`); the workspace list and the switcher follow it, and workspaces without a place come after, by name. The order is kept in a table of its own (`workspace_positions`), so the database stays compatible with earlier releases: one rolled back to keeps working and lists workspaces by name, and the order returns with this release.
 - LinkedIn approvals show the complete post commentary, requested author, visibility, distribution and publication state. The exact request remains available in the approval details.
 
 ## 0.5.5 · 2026-12-07

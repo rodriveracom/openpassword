@@ -205,7 +205,7 @@ export function store(dir: string, wrappingFile = process.env.OPENPASSWORD_WRAPP
   db.exec(`
     PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;
     CREATE TABLE IF NOT EXISTS workspaces(id TEXT PRIMARY KEY, label TEXT NOT NULL);
-    INSERT OR IGNORE INTO workspaces VALUES('default','My workspace');
+    INSERT OR IGNORE INTO workspaces(id,label) VALUES('default','My workspace');
     CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY, tenant TEXT NOT NULL, expires INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS connections(id TEXT PRIMARY KEY, tenant TEXT NOT NULL,provider TEXT NOT NULL,label TEXT NOT NULL,identity TEXT NOT NULL,revision INTEGER NOT NULL,secret TEXT NOT NULL,active INTEGER NOT NULL);
     CREATE INDEX IF NOT EXISTS connections_tenant ON connections(tenant);
