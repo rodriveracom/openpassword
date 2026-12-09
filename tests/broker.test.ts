@@ -61,6 +61,9 @@ test('device lease, exact approval, replay, account isolation, rotation and rest
   const pair = (
     await call('POST', '/v1/device/authorizations', { device_name: 'Editorial CLI' })
   ).json()
+  // A bare device code belongs to no workspace and keeps its ten minutes.
+  const codeLeft = Date.parse(pair.expires_at) - Date.now()
+  assert.ok(codeLeft > 9.9 * 60000 && codeLeft <= 10 * 60000, pair.expires_at)
   await call('POST', '/v1/device/token', { device_code: pair.device_code }, 428)
   const grant = (
     await call('POST', '/admin/grants', {
