@@ -34,7 +34,7 @@
 
 ### Changes
 
-- **Key deposits.** A computer enrolled as a host can hand one service key to the owner with `openpassword key deposit PROVIDER NAME ID (ENV_FILE VARIABLE | --stdin) [--wait]`, without anyone pasting it. The key is sealed at once and never printed; the owner compares its fingerprint and adds it as an organization connection with a passkey approval, or refuses it. A deposit lasts a day. `openpassword key fingerprint` compares copies of a key across files without sending them. A new `stored_secret` provider keeps a key for a service OpenPassword does not call; no grant can use it. See [key deposits](docs/key-deposits.md).
+- **Key deposits.** A computer enrolled as a host can hand one service key to the owner with `openpassword key deposit PROVIDER ACCOUNT_NAME ACCOUNT_ID (ENV_FILE VARIABLE | --stdin) [--wait]`, without anyone pasting it. The key is sealed at once and never printed; the owner compares its fingerprint and adds it as an organization connection with a passkey approval, or refuses it. A deposit lasts a day. `openpassword key fingerprint` compares copies of a key across files without sending them. A new `stored_secret` provider keeps a key for a service OpenPassword does not call; no grant can use it. See [key deposits](docs/key-deposits.md).
 - **Gemini image editing.** A Gemini connection can make one edited image from up to eight PNG reference images uploaded first with `POST /v1/gemini/references`, at 1K or 2K, each call needing its own approval that shows every reference's digest and size. See [the contract](contracts/v1/README.md#gemini-image-editing).
 
 ## 0.5.4 · 2026-12-06
