@@ -20,7 +20,7 @@ The fingerprint is the first 16 hexadecimal characters of the key's SHA-256. It 
 
 ## Approve it
 
-The deposit appears in the console under **Approvals** as "Add a … key", and at the `url` the CLI printed. Compare the fingerprint with the one the computer printed, then press **Add connection** and confirm with your passkey. Adding a key needs a passkey even if your profile has none yet. The key becomes a connection owned by the organization. Agents can use it only through access you give, as for any other connection. **Refuse** discards it.
+The deposit appears in the console under **Approvals** as "Add a key for …", and at the `url` the CLI printed. Compare the fingerprint with the one the computer printed, then press **Add connection** and confirm with your passkey. Adding a key needs a passkey even if your profile has none yet. The key becomes a connection owned by the organization. Agents can use it only through access you give, as for any other connection. **Refuse** discards it.
 
 ## Keys for services OpenPassword does not call
 

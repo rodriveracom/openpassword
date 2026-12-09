@@ -65,7 +65,7 @@ export function DepositPage({
     <>
       <div className="heading">
         <div>
-          <h1>Add a {view.provider_name} key</h1>
+          <h1>Add a key for {view.provider_name}</h1>
           <p>
             Sent by the computer “{view.host.label || view.host.id}”. The account name and ID are
             its words.
