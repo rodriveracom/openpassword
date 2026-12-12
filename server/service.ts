@@ -1700,7 +1700,15 @@ function createService(
     return reply.redirect(origin + '/')
   })
   const refreshes = new Map<string, Promise<string>>()
+  // A release signing value is refused when it is read, not only when a connection is linked to it: a link made by an
+  // earlier release is still there after an upgrade.
   function storedCredential(c: Row) {
+    const value = heldCredential(c)
+    if (keyAccess.holdsSigningKey(value))
+      fail(409, 'This connection names a release signing key, which no connection can use')
+    return value
+  }
+  function heldCredential(c: Row) {
     if (c.secret) return open(c.secret, c.id)
     const item = get(
       'SELECT i.id,i.envelope FROM connection_items l JOIN items i ON i.id=l.item AND i.tenant=? WHERE l.conn=?',
