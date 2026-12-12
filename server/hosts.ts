@@ -32,6 +32,17 @@ export function hosts(
   function deny(): never {
     throw new Refusal(403, 'Approved host required')
   }
+  // A computer's key is compared as text, to find it again after it was removed, so it has one spelling: the last of its
+  // 43 characters has two bits that decoding ignores.
+  const canonical = (key: string) => Buffer.from(key, 'base64url').toString('base64url')
+  const hostKey = z
+    .string()
+    .regex(/^[A-Za-z0-9_-]{43}$/)
+    .refine((key) => canonical(key) === key, 'Not a canonical base64url key')
+  // Keys stored before that was required.
+  for (const row of db.prepare('SELECT id,pub FROM cli_hosts WHERE pub IS NOT NULL').all())
+    if (canonical(String(row.pub)) !== row.pub)
+      db.prepare('UPDATE cli_hosts SET pub=? WHERE id=?').run(canonical(String(row.pub)), String(row.id))
   api.post('/admin/hosts', async (r) => {
     const s = session(r)
     if (s.role !== 'owner') deny()
@@ -65,7 +76,7 @@ export function hosts(
     const b = z
       .object({
         ticket: z.string().regex(/^[a-f0-9-]{36}\.[\w-]{43}$/),
-        key: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
+        key: hostKey,
       })
       .parse(r.body)
     const host = db
@@ -116,7 +127,6 @@ export function hosts(
       .digest('hex')
       .slice(0, 16)
       .replace(/(.{4})(?!$)/g, '$1 ')
-  const hostKey = z.string().regex(/^[A-Za-z0-9_-]{43}$/)
   const requestId = z.object({ id: z.string().uuid() })
   function waitingRequest(id: string, link: string) {
     const row = db

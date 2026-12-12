@@ -1,8 +1,17 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { generateKeyPairSync } from 'node:crypto'
-import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs'
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -63,7 +72,7 @@ async function world(t: { after: (fn: () => Promise<void>) => void }) {
   const enroll = (statement: object) =>
     api.inject({ method: 'POST', url: '/v1/hosts/fleet-enroll', payload: statement, headers: { 'openpassword-protocol-version': '1' } })
   const events = () => (vault('SELECT action FROM events') as { action: string }[]).map((e) => e.action)
-  return { api, send, vault, addPasskey, pem, pub, hostKey, register, enroll, events }
+  return { dir, api, send, vault, addPasskey, pem, pub, hostKey, register, enroll, events }
 }
 
 test('a fleet key registered with a passkey connects its number of computers and no more', async (t) => {
@@ -139,6 +148,71 @@ test('a revoked or ended fleet key connects nothing, and can take its computers 
   assert.equal((await w.send('DELETE', '/admin/fleet-keys/' + fleet + '?computers=true')).statusCode, 200)
   assert.equal((await w.enroll(statement())).statusCode, 403)
   assert.equal((w.vault('SELECT revoked FROM cli_hosts')[0] as { revoked: number }).revoked, 1)
+})
+
+// The same 32 bytes spelled another way: the last character's two spare bits set.
+const respelled = (key: string) => {
+  const abc = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_'
+  const other = key.slice(0, -1) + abc[abc.indexOf(key.slice(-1)) + 1]
+  assert.deepEqual(Buffer.from(other, 'base64url'), Buffer.from(key, 'base64url'))
+  return other
+}
+
+test('a computer key has one spelling, so a removed computer cannot come back under another', async (t) => {
+  const w = await world(t)
+  w.addPasskey()
+  assert.equal(
+    (await w.send('POST', '/admin/fleet-keys', { label: 'ops', key: respelled(w.pub), computers: 2, days: 1 })).statusCode,
+    422,
+  )
+  const fleet = (await w.register(10)).json().id as string
+  const key = w.hostKey()
+  const statement = (k: string) => fleetSign(origin, fleet, w.pem, { label: 'box', key: k }, 10)
+  const done = await w.enroll(statement(key))
+  assert.equal(done.statusCode, 200, done.body)
+  assert.equal((await w.send('DELETE', '/admin/hosts/' + done.json().id)).statusCode, 200)
+  assert.equal((await w.enroll(statement(respelled(key)))).statusCode, 422)
+  assert.equal((await w.enroll(statement(key))).statusCode, 409)
+  // The older ways in refuse it too.
+  const ticket = (await w.send('POST', '/admin/hosts', { label: 'ticketed' })).json().ticket as string
+  assert.equal((await w.send('POST', '/v1/hosts/enroll', { ticket, key: respelled(w.hostKey()) })).statusCode, 422)
+  assert.equal((await w.send('POST', '/v1/hosts/enrollments', { label: 'asked', key: respelled(key) })).statusCode, 422)
+  // One stored before this was required is respelled at start.
+  w.vault('UPDATE cli_hosts SET pub=? WHERE id=?', respelled(key), done.json().id)
+  const again = service(w.dir, origin)
+  await again.ready()
+  await again.close()
+  assert.equal((w.vault('SELECT pub FROM cli_hosts WHERE id=?', done.json().id)[0] as { pub: string }).pub, key)
+})
+
+test('signing refuses a flag given twice or with no value', () => {
+  const sign = (...extra: string[]) =>
+    spawnSync(
+      process.execPath,
+      ['--import', 'tsx', 'packages/cli/index.ts', 'host', 'fleet', 'sign', '--fleet', 'x', '--key', 'none', '--request',
+        'none', ...extra],
+      { encoding: 'utf8', env: { ...process.env, OPENPASSWORD_BROKER: origin } },
+    ).stderr
+  for (const extra of [['--minutes'], ['--fleet', 'y']]) assert.match(sign(...extra), /Usage: openpassword host fleet sign/)
+})
+
+test('the installer refuses a path another account could change', { skip: process.platform !== 'darwin' }, (t) => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'trust-')))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const check = (path: string) =>
+    spawnSync('bash', ['deploy/macos/install-daemons.sh', '--check-path', path], { encoding: 'utf8' })
+  const lib = join(dir, 'lib')
+  mkdirSync(lib, { mode: 0o755 })
+  const ok = check(join(lib, 'not-there-yet'))
+  assert.equal(ok.status, 0, ok.stderr)
+  symlinkSync(lib, join(dir, 'link'))
+  assert.match(check(join(dir, 'link', 'client')).stderr, /is a link/)
+  chmodSync(lib, 0o775)
+  assert.match(check(lib).stderr, /can be changed by others/)
+  chmodSync(lib, 0o755)
+  execFileSync('/bin/chmod', ['+a', 'everyone allow add_file,delete_child', lib])
+  assert.match(check(join(lib, 'client')).stderr, /access list/)
+  assert.match(check('/private/tmp').stderr, /can be changed by others/)
 })
 
 test('the daemon installer writes both plists for the named account, and refuses a value XML would read', async (t) => {

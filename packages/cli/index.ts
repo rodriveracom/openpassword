@@ -357,7 +357,14 @@ async function main() {
       const fleet = flags.get('--fleet'),
         keyFile = flags.get('--key'),
         request = flags.get('--request')
-      if (!fleet || !keyFile || !request || [...flags.keys()].some((f) => !['--fleet', '--key', '--request', '--minutes'].includes(f)))
+      if (
+        !fleet ||
+        !keyFile ||
+        !request ||
+        // A flag given twice, or one with no value, is refused rather than guessed at.
+        flags.size * 2 !== rest.length ||
+        [...flags.keys()].some((f) => !['--fleet', '--key', '--request', '--minutes'].includes(f))
+      )
         throw Error('Usage: openpassword host fleet sign --fleet ID --key KEY.pem --request REQUEST.json [--minutes N]')
       const statement = fleetSign(
         client.origin,
