@@ -74,8 +74,16 @@ fi
 [ "$(id -u)" = 0 ] || die "run with sudo"
 id "$user" >/dev/null 2>&1 || die "no account $user"
 # A daemon that runs another account's program would hand that account's keys to whoever can change it.
-[ "$(stat -f %u "$node")" = 0 ] || die "$node is not owned by root"
-[ -z "$(find "$node" -perm +022)" ] || die "$node can be changed by others than root"
+# The file itself, with links followed, and every folder above it: whoever can write a folder can swap what is in it.
+node=$(realpath "$node") || die "no such program"
+[[ "$node" =~ $plain ]] || die "the program's real path has an unexpected character"
+p=$node
+while :; do
+  [ "$(stat -f %u "$p")" = 0 ] || die "$p is not owned by root"
+  [ -z "$(find "$p" -maxdepth 0 -perm +022)" ] || die "$p can be changed by others than root"
+  [ "$p" = / ] && break
+  p=$(dirname "$p")
+done
 install -d -m 0755 -o root -g wheel "$lib"
 tmp=$(mktemp "$lib/.client.XXXXXX")
 trap 'rm -f "$tmp"' EXIT
