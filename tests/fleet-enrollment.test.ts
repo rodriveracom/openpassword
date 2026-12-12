@@ -11,6 +11,7 @@ import {
   realpathSync,
   rmSync,
   symlinkSync,
+  writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -185,6 +186,34 @@ test('a computer key has one spelling, so a removed computer cannot come back un
   assert.equal((w.vault('SELECT pub FROM cli_hosts WHERE id=?', done.json().id)[0] as { pub: string }).pub, key)
 })
 
+test('a request saved by the previous version is approved under the one spelling of its key', async (t) => {
+  const w = await world(t)
+  w.addPasskey()
+  const ask = async (key: string) => {
+    const res = await w.send('POST', '/v1/hosts/enrollments', { label: 'asked', key })
+    assert.equal(res.statusCode, 200, res.body)
+    return res.json() as { request_id: string; code: string; approve_url: string }
+  }
+  const approve = (r: Awaited<ReturnType<typeof ask>>) =>
+    w.send('POST', '/admin/host-requests/' + r.request_id + '/approve', {
+      link: r.approve_url.split('#')[1],
+      shown_code: r.code,
+    })
+  const key = w.hostKey()
+  const saved = async () => {
+    const request = await ask(key)
+    w.vault('UPDATE host_requests SET pub=? WHERE id=?', respelled(key), request.request_id)
+    return request
+  }
+  const first = await saved()
+  const second = await saved()
+  const done = await approve(first)
+  assert.equal(done.statusCode, 200, done.body)
+  assert.equal((w.vault('SELECT pub FROM cli_hosts WHERE id=?', done.json().host_id)[0] as { pub: string }).pub, key)
+  // The same computer is found again, so it is not connected twice.
+  assert.equal((await approve(second)).statusCode, 409)
+})
+
 test('signing refuses a flag given twice or with no value', () => {
   const sign = (...extra: string[]) =>
     spawnSync(
@@ -201,12 +230,18 @@ test('the installer refuses a path another account could change', { skip: proces
   const own = execFileSync('/usr/bin/getconf', ['DARWIN_USER_TEMP_DIR'], { encoding: 'utf8' }).trim()
   const dir = realpathSync(mkdtempSync(join(own, 'trust-')))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
-  const check = (path: string) =>
-    spawnSync('bash', ['deploy/macos/install-daemons.sh', '--check-path', path], { encoding: 'utf8' })
+  const check = (path: string, kind = 'dir') =>
+    spawnSync('bash', ['deploy/macos/install-daemons.sh', '--check-path', kind, path], { encoding: 'utf8' })
   const lib = join(dir, 'lib')
   mkdirSync(lib, { mode: 0o755 })
   const ok = check(join(lib, 'not-there-yet'))
   assert.equal(ok.status, 0, ok.stderr)
+  // A folder where a file goes, or a file where a folder goes, would make install write somewhere else.
+  assert.match(check(lib, 'file').stderr, /is not a regular file/)
+  writeFileSync(join(dir, 'file'), '', { mode: 0o644 })
+  assert.equal(check(join(dir, 'file'), 'file').status, 0)
+  assert.match(check(join(dir, 'file')).stderr, /is not a folder/)
+  assert.match(check(join(dir, 'file', 'below'), 'file').stderr, /is not a folder/)
   symlinkSync(lib, join(dir, 'link'))
   assert.match(check(join(dir, 'link', 'client')).stderr, /is a link/)
   chmodSync(lib, 0o775)

@@ -233,12 +233,14 @@ export function hosts(
       const row = waitingRequest(id, b.link)
       if (row.code !== b.shown_code)
         throw new Refusal(409, 'This is not the request you were shown. Reload the page')
-      if (db.prepare('SELECT 1 FROM cli_hosts WHERE pub=? AND revoked=0').get(String(row.pub)))
+      // A request saved by an earlier version may hold another spelling of its key.
+      const pub = canonical(String(row.pub))
+      if (db.prepare('SELECT 1 FROM cli_hosts WHERE pub=? AND revoked=0').get(pub))
         throw new Refusal(409, 'A computer with this key is already connected')
       const host = randomUUID()
       db.prepare(
         'INSERT INTO cli_hosts(id,tenant,label,ticket,expires,pub) VALUES(?,?,?,NULL,?,?)',
-      ).run(host, s.tenant, String(row.label), Date.now(), String(row.pub))
+      ).run(host, s.tenant, String(row.label), Date.now(), pub)
       db.prepare("UPDATE host_requests SET state='approved',host=?,tenant=? WHERE id=?").run(
         host,
         s.tenant,
