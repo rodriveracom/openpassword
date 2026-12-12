@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { enroll, requestConnection, serveHost, proof } from './host.js'
+import { enroll, requestConnection, serveHost, proof, fleetRequest, fleetSign, fleetEnroll } from './host.js'
 import { sshCommand } from './ssh.js'
 import { OpenPassword, type DeviceTokens } from '@openpassword/client'
 import { stateDir } from '@openpassword/client/paths'
@@ -345,6 +345,43 @@ async function main() {
     serveHost(client.origin, process.env.OPENPASSWORD_HOST_SOCKET)
     return
   }
+  if (cmd === 'host' && args[0] === 'fleet') {
+    const [verb, ...rest] = args.slice(1)
+    if (verb === 'request' && !rest.length) {
+      console.log(JSON.stringify(fleetRequest(client.origin, (process.env.OPENPASSWORD_HOST_LABEL || hostname()).slice(0, 100))))
+      return
+    }
+    if (verb === 'sign' && rest.length >= 4) {
+      const flags = new Map<string, string>()
+      for (let i = 0; i < rest.length; i += 2) flags.set(rest[i], rest[i + 1])
+      const fleet = flags.get('--fleet'),
+        keyFile = flags.get('--key'),
+        request = flags.get('--request')
+      if (
+        !fleet ||
+        !keyFile ||
+        !request ||
+        // A flag given twice, or one with no value, is refused rather than guessed at.
+        flags.size * 2 !== rest.length ||
+        [...flags.keys()].some((f) => !['--fleet', '--key', '--request', '--minutes'].includes(f))
+      )
+        throw Error('Usage: openpassword host fleet sign --fleet ID --key KEY.pem --request REQUEST.json [--minutes N]')
+      const statement = fleetSign(
+        client.origin,
+        fleet,
+        readFileSync(keyFile, 'utf8'),
+        JSON.parse(readFileSync(request, 'utf8')),
+        Number(flags.get('--minutes') ?? 10),
+      )
+      console.log(JSON.stringify(statement))
+      return
+    }
+    if (verb === 'enroll' && rest.length === 1) {
+      await fleetEnroll(client.origin, JSON.parse(readFileSync(rest[0], 'utf8')))
+      return
+    }
+    throw Error('Usage: openpassword host fleet request | sign --fleet ID --key KEY.pem --request FILE | enroll STATEMENT.json')
+  }
   if (cmd === 'host' && args[0] === 'proxy' && args.length <= 2) {
     const port = Number(args[1] ?? 0)
     if ((args[1] !== undefined && !/^\d{1,5}$/.test(args[1])) || port > 65535)
@@ -549,7 +586,7 @@ async function main() {
     ].includes(cmd)
   )
     throw Error(
-      'Usage: openpassword vault-deposit < receipt | key deposit PROVIDER ACCOUNT_NAME ACCOUNT_ID (ENV_FILE VARIABLE | --stdin) [--wait] | key fingerprint ENV_FILE VARIABLE | harness list | harness prepare TARGET NEW_DIRECTORY [--standalone] | operation OPERATION_ID REQUEST_KEY | invoke-json | ssh run TARGET DESTINATION [--minutes N] [-- COMMAND] | ssh shell TARGET DESTINATION | ssh targets | host connect | host serve | host status | host proxy [PORT] | secret exec --env NAME=PROFILE -- COMMAND | secret exec|file|drop|keeper (run openpassword secret for its arguments) | bundle submit FILE.json [NEW_DIRECTORY] | bundle collect < code | setup-code | connect | whoami | activity | watch | capabilities | models | chat MODEL MAX_TOKENS KEY < prompt.txt | pair [name] | mcp | connections | invoke CONNECTION OPERATION KEY JSON | artifact ID [SHA256] | revoke',
+      'Usage: openpassword vault-deposit < receipt | key deposit PROVIDER ACCOUNT_NAME ACCOUNT_ID (ENV_FILE VARIABLE | --stdin) [--wait] | key fingerprint ENV_FILE VARIABLE | harness list | harness prepare TARGET NEW_DIRECTORY [--standalone] | operation OPERATION_ID REQUEST_KEY | invoke-json | ssh run TARGET DESTINATION [--minutes N] [-- COMMAND] | ssh shell TARGET DESTINATION | ssh targets | host connect | host fleet request|sign|enroll | host serve | host status | host proxy [PORT] | secret exec --env NAME=PROFILE -- COMMAND | secret exec|file|drop|keeper (run openpassword secret for its arguments) | bundle submit FILE.json [NEW_DIRECTORY] | bundle collect < code | setup-code | connect | whoami | activity | watch | capabilities | models | chat MODEL MAX_TOKENS KEY < prompt.txt | pair [name] | mcp | connections | invoke CONNECTION OPERATION KEY JSON | artifact ID [SHA256] | revoke',
     )
   if (cmd === 'watch') {
     let cursor: number | undefined = args.length ? Number(args[0]) : undefined

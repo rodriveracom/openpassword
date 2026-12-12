@@ -42,6 +42,8 @@ export const passkeyRequired: ReadonlySet<string> = new Set([
   '/admin/connections/:id/move',
   // Connecting a computer gives it its own identity in the workspace: a stolen session alone must not do it.
   '/admin/host-requests/:id/approve',
+  // A fleet key connects computers with no further act: registering one is the owner's act for all of them.
+  '/admin/fleet-keys',
   // Approving a key request, or a standing rule for one, sends a stored value to a computer.
   '/admin/secret-access/:id/approve',
   '/admin/secret-rules',

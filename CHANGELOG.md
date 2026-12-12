@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- **Computers can be connected without a click for each.** The owner registers a fleet enrollment key once (passkey), with an end date and a number of computers; its holder signs each computer's request and `openpassword host fleet` hands it in. The key does nothing else, can be revoked with or without the computers it connected, and each connection is an event. A computer so connected gets no API key without an approval.
+- **macOS daemons for the bridge and the keeper** (`deploy/macos/install-daemons.sh`): they run with no login session and come back after a restart.
+
 ## 0.5.7 · 2026-12-12
 
 ### Before you upgrade from 0.5.6

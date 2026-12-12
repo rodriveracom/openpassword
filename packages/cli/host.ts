@@ -189,6 +189,52 @@ export async function requestConnection(origin: string, label: string, wait = de
     await wait(interval * 1000)
   }
 }
+// Connecting by a fleet key, with no owner's act for this computer: it writes what it asks, the holder of the fleet key
+// signs that, and the computer hands the signed statement in.
+type FleetRequest = { label: string; key: string }
+const fleetMessage = (origin: string, fleet: string, key: string, expires: number, label: string) =>
+  ['OpenPassword.fleet.1', origin, fleet, key, String(expires), label].join('\n')
+export function fleetRequest(origin: string, label: string): FleetRequest {
+  mkdirSync(home, { recursive: true, mode: 0o700 })
+  if (existsSync(file(origin))) throw Error('This computer is already connected to ' + origin)
+  const path = file(origin) + '.fleet'
+  try {
+    const { privateKey } = generateKeyPairSync('ed25519')
+    writeFileSync(path, privateKey.export({ format: 'pem', type: 'pkcs8' }).toString(), {
+      mode: 0o600,
+      flag: 'wx',
+      flush: true,
+    })
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e
+  }
+  if ((statSync(path).mode & 0o077) !== 0) throw Error('Pending connection file must be private')
+  return { label, key: publicOf(readFileSync(path, 'utf8')) }
+}
+// Run where the fleet key is kept. It signs this one kind of statement and nothing else.
+export function fleetSign(origin: string, fleet: string, pem: string, request: FleetRequest, minutes: number) {
+  if (!Number.isInteger(minutes) || minutes < 1 || minutes > 60) throw Error('--minutes is from 1 to 60')
+  const key = createPrivateKey(pem)
+  if (key.asymmetricKeyType !== 'ed25519') throw Error('The fleet key is an Ed25519 private key')
+  const { label, key: host } = request
+  if (typeof label !== 'string' || /[\x00-\x1f\x7f]/.test(label) || !/^[A-Za-z0-9_-]{43}$/.test(host))
+    throw Error('That is not a fleet enrollment request')
+  const expires = Date.now() + minutes * 60000
+  const signature = sign(null, Buffer.from(fleetMessage(origin, fleet, host, expires, label)), key).toString('base64url')
+  return { fleet, label, key: host, expires, signature }
+}
+export async function fleetEnroll(origin: string, statement: ReturnType<typeof fleetSign>) {
+  const path = file(origin),
+    pending = path + '.fleet'
+  if (existsSync(path)) throw Error('This computer is already connected to ' + origin)
+  if (!existsSync(pending)) throw Error('Run openpassword host fleet request first')
+  const pem = readFileSync(pending, 'utf8')
+  if (statement.key !== publicOf(pem)) throw Error('That statement is for another computer')
+  const { id } = await new OpenPassword(origin).request<{ id: string }>('/v1/hosts/fleet-enroll', statement)
+  writeFileSync(path, JSON.stringify({ id, origin, key: pem }), { mode: 0o600, flag: 'wx', flush: true })
+  unlinkSync(pending)
+  console.log('Computer connected:', id)
+}
 function readIdentity(origin: string) {
   const path = file(origin)
   if ((statSync(path).mode & 0o077) !== 0) throw Error('Host identity file must be private')

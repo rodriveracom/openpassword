@@ -864,6 +864,7 @@ function createService(
         '/v1/vault/deposits',
         '/v1/hosts/enroll',
         '/v1/hosts/enrollments',
+        '/v1/hosts/fleet-enroll',
         '/v1/bundles',
         '/v1/connections/deposits',
         '/v1/secrets/requests',
