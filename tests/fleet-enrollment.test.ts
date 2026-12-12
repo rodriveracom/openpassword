@@ -197,7 +197,9 @@ test('signing refuses a flag given twice or with no value', () => {
 })
 
 test('the installer refuses a path another account could change', { skip: process.platform !== 'darwin' }, (t) => {
-  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'trust-')))
+  // Not under TMPDIR, which may sit in a folder that others can change: the account's own temporary folder.
+  const own = execFileSync('/usr/bin/getconf', ['DARWIN_USER_TEMP_DIR'], { encoding: 'utf8' }).trim()
+  const dir = realpathSync(mkdtempSync(join(own, 'trust-')))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const check = (path: string) =>
     spawnSync('bash', ['deploy/macos/install-daemons.sh', '--check-path', path], { encoding: 'utf8' })
