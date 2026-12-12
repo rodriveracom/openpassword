@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **A vault item can be held as a release signing key.** The owner names the one computer and agent key that may ask for it (passkey required); every use is then approved, can be fetched once within ten minutes, is never written to a file, and names who approved. No standing rule or agent access can use it. Adds tables and alters none; an older release ignores the rules, so delete such an item before going back. See [release signing keys](docs/key-access.md#release-signing-keys).
+
 ## 0.5.7 · 2026-12-12
 
 ### Before you upgrade from 0.5.6

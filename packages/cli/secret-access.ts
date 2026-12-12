@@ -463,10 +463,11 @@ async function approved(client: OpenPassword, agent: Agent, o: Options, deps: Se
   }
 }
 async function issue(client: OpenPassword, id: string, delivery: 'command' | 'file') {
-  const a = await client.request<{ value: string; expires_at: string }>('/v1/secrets/requests/' + id + '/issue', {
-    delivery,
-  })
-  return { value: a.value, expires: Date.parse(a.expires_at) }
+  const a = await client.request<{ value: string; expires_at: string; approved_by?: string }>(
+    '/v1/secrets/requests/' + id + '/issue',
+    { delivery },
+  )
+  return { value: a.value, expires: Date.parse(a.expires_at), approvedBy: a.approved_by }
 }
 
 async function toFile(o: Options, client: OpenPassword, agent: Agent, deps: SecretAccessDeps) {
@@ -541,8 +542,13 @@ async function toCommand(o: Options, client: OpenPassword, agent: Agent, deps: S
     if (env[variable] !== undefined) throw Error(variable + ' is already set in this environment; unset it first')
   const base = { ...env }
   const values: Record<string, string> = {}
-  for (const a of await approved(client, agent, o, deps))
-    values[a.variable] = (await issue(client, a.id, 'command')).value
+  for (const a of await approved(client, agent, o, deps)) {
+    const issued = await issue(client, a.id, 'command')
+    values[a.variable] = issued.value
+    // What a signer records beside what it signs.
+    if (issued.approvedBy)
+      (deps.say ?? console.error)('“' + a.name + '” approved by ' + issued.approvedBy + ', request ' + a.id)
+  }
   const child = spawn(o.command[0], o.command.slice(1), { stdio: 'inherit', env: { ...base, ...values } })
   const forward = (['SIGINT', 'SIGTERM', 'SIGHUP'] as const).map((s) => [s, () => child.kill(s)] as const)
   for (const [s, h] of forward) process.on(s, h)

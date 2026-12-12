@@ -47,6 +47,22 @@ purpose. Choose the vault item and how long, then **Approve**. Tick **Always all
 from this computer without asking. A rule names the agent's key: another account using the same agent name waits for
 you. Items in a Private vault cannot be sent, since the server cannot read them.
 
+## Release signing keys
+
+A key that signs releases can be held more tightly. Under **Approvals → Make a key a release signing key**, choose its
+vault item and the one computer and agent that may ask for it (they must have asked for a key once, so that you have seen
+their fingerprint). Setting and removing this needs a passkey. From then on, for that item:
+
+- every use is approved: there is no **Always allow** and no standing rule;
+- only that computer and agent key can be approved for it;
+- an approval can be fetched once, within ten minutes, by `openpassword secret exec`; it is never written to a file;
+- asking again with another purpose is another request, so the purpose you read is the one you approved;
+- the client prints who approved, and the request's id, for the signer's record.
+
+Such an item cannot be used by an agent access, and only the owner can reveal or delete it in the console. These rules
+do not change who can read the item on the server itself. A release older than these rules ignores them: before going
+back to one, delete the item.
+
 ## The file
 
 Mode 0600, owned by the account that asked. It is refused under a git repository, through a symbolic link, in a

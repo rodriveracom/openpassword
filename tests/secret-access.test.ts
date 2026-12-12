@@ -63,7 +63,7 @@ async function world(t: { after: (fn: () => Promise<void>) => void }) {
   const made = authenticator('example-credential', origin)
   let passkey = false
   const answers: string[] = []
-  const send = async (method: 'GET' | 'POST' | 'DELETE', url: string, payload?: object) => {
+  const send = async (method: 'GET' | 'POST' | 'PUT' | 'DELETE', url: string, payload?: object) => {
     const headers: Record<string, string> = cookie ? { cookie } : {}
     let res = await api.inject({ method, url, payload, headers })
     if (res.statusCode === 428 && passkey) {
@@ -626,4 +626,124 @@ test('a file whose agent key is gone is removed after the unconfirmed limit', as
   await sweep({ ...w.deps(), now: () => at + unreachableLimitMs + 1000 })
   assert.ok(!existsSync(path))
   assert.ok(!existsSync(keys_), 'the keeper makes no new key')
+})
+
+test('a release signing key asks every time, for one computer and agent key, once, and says who approved', async (t) => {
+  const w = await world(t)
+  const signer = (purpose: string, extra: string[] = [], options?: Parameters<typeof w.deps>[0]) =>
+    w.run(
+      'exec',
+      ['--agent', 'signer', '--secret', 'SIGNING_KEY=release key', '--purpose', purpose, '--wait', '0', ...extra,
+        '--', process.execPath, '-e', 'process.exit(process.env.SIGNING_KEY ? 0 : 3)'],
+      options,
+    )
+  w.addPasskey()
+  // Before the rules: a standing rule and a live access exist.
+  await assert.rejects(signer('first build'), waitExit)
+  assert.equal((await w.approve(undefined, { always: true })).statusCode, 200)
+  const [first] = (await w.list()).requests
+  const url = '/admin/secret-items/' + w.items.openai + '/rules'
+  const set = await w.send('PUT', url, { access_id: first.id })
+  assert.equal(set.statusCode, 200, set.body)
+  // Setting them ends what was granted under the old terms.
+  let listing = await w.list()
+  assert.equal(listing.rules.length, 0)
+  assert.equal(listing.requests[0].state, 'revoked')
+  assert.equal(listing.items.find((i: { id: string }) => i.id === w.items.openai).release_rules.agent, 'signer')
+
+  // No standing rule, by either way of making one.
+  await assert.rejects(signer('build 1'), waitExit)
+  assert.equal((await w.approve(undefined, { always: true })).statusCode, 409)
+  const rule = await w.send('POST', '/admin/secret-rules', {
+    access_id: first.id,
+    name: 'release key',
+    item_id: w.items.openai,
+    hours: 1,
+  })
+  assert.equal(rule.statusCode, 409, rule.body)
+  assert.equal((await w.approve()).statusCode, 200)
+  const [approved] = (await w.list()).requests
+  const lasts = Date.parse(approved.expires_at) - Date.now()
+  assert.ok(lasts > 9 * 60000 && lasts <= 10 * 60000, 'ten minutes: ' + lasts)
+  // It is never written to a file, and the refusal does not spend the approval.
+  await assert.rejects(
+    w.run('file', ['--agent', 'signer', '--secret', 'K=release key', '--purpose', 'build 1', '--wait', '0', '--to', 's/k.env']),
+    /never written to a file/,
+  )
+  assert.ok(!existsSync(join(w.root, 's/k.env')))
+  assert.equal(await signer('build 1'), 0)
+  assert.ok(w.output.some((l) => l.includes('approved by owner, request ' + approved.id)), w.output.join('\n'))
+  // One approval, one use: the same command again waits for another tap.
+  await assert.rejects(signer('build 1'), waitExit)
+  assert.equal((await w.list()).requests.length, 3)
+
+  // Another purpose is another request, even after approval.
+  assert.equal((await w.approve()).statusCode, 200)
+  const [unused] = (await w.list()).requests
+  await assert.rejects(signer('build 2'), waitExit)
+  listing = await w.list()
+  assert.equal(listing.requests.find((r: { id: string }) => r.id === unused.id).state, 'revoked')
+  assert.equal((await w.waiting())[0].purpose, 'build 2')
+  await w.send('POST', '/admin/secret-access/' + listing.requests[0].id + '/deny', {})
+
+  // Another agent key, though it asks under the same names, cannot be approved.
+  await assert.rejects(signer('build 3', [], { state: 'another-account' }), waitExit)
+  const refused = await w.approve()
+  assert.equal(refused.statusCode, 409, refused.body)
+  assert.match(refused.body, /bound to another/)
+
+  // An agent access cannot use it.
+  const connection = await w.send('POST', '/admin/connections', {
+    provider: 'stored_secret',
+    label: 'bypass',
+    external_identity: 'bypass',
+    ownership: 'organization',
+    vault_item_id: w.items.openai,
+  })
+  assert.equal(connection.statusCode, 409, connection.body)
+  assert.match(connection.body, /release signing key/)
+
+  // Removing the rules returns the item to ordinary terms, and needs a passkey.
+  assert.equal((await w.send('DELETE', url)).statusCode, 200)
+  assert.equal((await w.approve(undefined, { always: true })).statusCode, 200)
+  for (const action of ['Release signing rules set', 'Release signing rules removed', 'Key access replaced by a new request'])
+    assert.ok(w.events().includes(action), action)
+  assertNoKey(w.output.join('\n'), 'CLI output')
+  assertNoKey(w.answers.join('\n'), 'an owner view')
+})
+
+test('two fetches of one signing approval cannot both have the key, and the rules need a passkey', async (t) => {
+  const w = await world(t)
+  await assert.rejects(w.file('signer', 'release key', 's/a.env'), waitExit)
+  const [asked] = (await w.list()).requests
+  const url = '/admin/secret-items/' + w.items.openai + '/rules'
+  assert.equal((await w.send('PUT', url, { access_id: asked.id })).statusCode, 403)
+  w.addPasskey()
+  assert.equal((await w.send('PUT', url, { access_id: asked.id })).statusCode, 200)
+  assert.equal((await w.approve()).statusCode, 200)
+  const exec = () =>
+    w.run('exec', ['--agent', 'signer', '--secret', 'K=release key', '--purpose', 'smoke tests', '--wait', '0', '--',
+      process.execPath, '-e', ''])
+  const results = await Promise.allSettled([exec(), exec()])
+  assert.equal(results.filter((r) => r.status === 'fulfilled').length, 1, JSON.stringify(results))
+  assert.equal(w.events().filter((e) => e === 'Key delivered to a command').length, 1)
+  // The item's rules go with the item.
+  assert.equal((await w.send('DELETE', '/admin/items/' + w.items.openai)).statusCode, 200)
+  assert.equal(w.vault('SELECT * FROM item_release_rules').length, 0)
+})
+
+test('a workspace editor can neither reveal nor delete a release signing key', async (t) => {
+  const w = await world(t)
+  w.addPasskey()
+  await assert.rejects(w.file('signer', 'release key', 's/a.env'), waitExit)
+  const [asked] = (await w.list()).requests
+  const made = (await w.send('POST', '/admin/members', { label: 'Example editor', role: 'editor' })).json()
+  const login = await w.api.inject({ method: 'POST', url: '/admin/login', payload: { token: made.token } })
+  const headers = { cookie: String(login.headers['set-cookie']).split(';')[0] }
+  const reveal = () => w.api.inject({ method: 'POST', url: '/admin/items/' + w.items.openai + '/reveal', headers })
+  const remove = () => w.api.inject({ method: 'DELETE', url: '/admin/items/' + w.items.openai, headers })
+  assert.equal((await reveal()).statusCode, 200, 'an ordinary item is theirs to reveal')
+  assert.equal((await w.send('PUT', '/admin/secret-items/' + w.items.openai + '/rules', { access_id: asked.id })).statusCode, 200)
+  assert.equal((await reveal()).statusCode, 403)
+  assert.equal((await remove()).statusCode, 403)
 })
