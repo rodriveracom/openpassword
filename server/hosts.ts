@@ -254,6 +254,161 @@ export function hosts(
     event(s.tenant, 'Computer connection refused', id)
     return { state: 'denied' }
   })
+  // Connecting computers without an owner's act for each (Architect 662a09a2). The owner registers the public half of
+  // a fleet key once, with a passkey, with an end date and a number of computers. Whoever holds the private half can
+  // connect that many computers and can do nothing else with it: it signs one kind of statement, naming this server,
+  // the computer's own key and its label. A computer so connected holds no grant and matches no standing rule, so every
+  // key its agents ask for still waits for the owner.
+  db.exec(`CREATE TABLE IF NOT EXISTS fleet_keys(id TEXT PRIMARY KEY,tenant TEXT NOT NULL,label TEXT NOT NULL,pub TEXT NOT NULL UNIQUE,
+      computers INTEGER NOT NULL,expires INTEGER NOT NULL,created INTEGER NOT NULL,revoked INTEGER NOT NULL DEFAULT 0);
+    CREATE TABLE IF NOT EXISTS fleet_hosts(host TEXT PRIMARY KEY,fleet TEXT NOT NULL);
+    CREATE INDEX IF NOT EXISTS fleet_hosts_key ON fleet_hosts(fleet);`)
+  const statementLife = 3600000
+  const owner = (r: FastifyRequest) => {
+    const s = session(r)
+    if (s.role !== 'owner') deny()
+    return s
+  }
+  const enrolledBy = (fleet: string) =>
+    Number(db.prepare('SELECT COUNT(*) AS n FROM fleet_hosts WHERE fleet=?').get(fleet)!.n)
+  api.get('/admin/fleet-keys', async (r) => {
+    const s = owner(r)
+    return db
+      .prepare('SELECT * FROM fleet_keys WHERE tenant=? ORDER BY created DESC')
+      .all(s.tenant)
+      .map((k) => ({
+        id: String(k.id),
+        label: String(k.label),
+        key_fingerprint: keyFingerprint(String(k.pub)),
+        computers: Number(k.computers),
+        expires_at: new Date(Number(k.expires)).toISOString(),
+        revoked: !!k.revoked,
+        enrolled: db
+          .prepare(
+            'SELECT h.id,h.label,h.revoked FROM fleet_hosts f JOIN cli_hosts h ON h.id=f.host WHERE f.fleet=? ORDER BY h.rowid',
+          )
+          .all(String(k.id))
+          .map((h) => ({ id: String(h.id), label: String(h.label), revoked: !!h.revoked })),
+      }))
+  })
+  api.post('/admin/fleet-keys', async (r) => {
+    const s = owner(r)
+    const b = z
+      .object({
+        label: z.string().trim().min(1).max(100),
+        key: hostKey,
+        computers: z.number().int().min(1).max(50),
+        days: z.number().int().min(1).max(365),
+      })
+      .strict()
+      .parse(r.body)
+    // A key is registered once: a revoked one cannot be brought back.
+    if (db.prepare('SELECT 1 FROM fleet_keys WHERE pub=?').get(b.key))
+      throw new Refusal(409, 'This key has been registered before. Make a new one')
+    const id = randomUUID(),
+      now = Date.now()
+    db.prepare('INSERT INTO fleet_keys(id,tenant,label,pub,computers,expires,created) VALUES(?,?,?,?,?,?,?)').run(
+      id,
+      s.tenant,
+      b.label,
+      b.key,
+      b.computers,
+      now + b.days * 86400000,
+      now,
+    )
+    event(s.tenant, 'Fleet enrollment key added', id)
+    return { id, key_fingerprint: keyFingerprint(b.key) }
+  })
+  // Revoking stops new enrollments. With `computers`, what the key connected is removed too.
+  api.delete('/admin/fleet-keys/:id', async (r) => {
+    const s = owner(r)
+    const { id } = requestId.parse(r.params)
+    const { computers } = z.object({ computers: z.enum(['true', 'false']).optional() }).strict().parse(r.query)
+    db.exec('BEGIN IMMEDIATE')
+    try {
+      if (!db.prepare('UPDATE fleet_keys SET revoked=1 WHERE id=? AND tenant=?').run(id, s.tenant).changes)
+        throw new Refusal(404, 'No such fleet key')
+      event(s.tenant, 'Fleet enrollment key revoked', id)
+      if (computers === 'true')
+        for (const h of db
+          .prepare(
+            'SELECT h.id FROM fleet_hosts f JOIN cli_hosts h ON h.id=f.host WHERE f.fleet=? AND h.tenant=? AND h.revoked=0',
+          )
+          .all(id, s.tenant)) {
+          db.prepare('UPDATE cli_hosts SET revoked=1 WHERE id=?').run(String(h.id))
+          event(s.tenant, 'Host revoked', String(h.id))
+        }
+      db.exec('COMMIT')
+    } catch (e) {
+      db.exec('ROLLBACK')
+      throw e
+    }
+    return { ok: true }
+  })
+  api.post('/v1/hosts/fleet-enroll', async (r) => {
+    const b = z
+      .object({
+        fleet: z.string().uuid(),
+        label: z.string().trim().min(1).max(100).regex(/^[^\x00-\x1f\x7f]+$/),
+        key: hostKey,
+        expires: z.number().int().positive(),
+        signature: z.string().regex(/^[A-Za-z0-9_-]{86}$/),
+      })
+      .strict()
+      .parse(r.body)
+    const fleet = db.prepare('SELECT * FROM fleet_keys WHERE id=?').get(b.fleet) ?? deny()
+    const signed = ['OpenPassword.fleet.1', origin, b.fleet, b.key, String(b.expires), b.label].join('\n')
+    if (
+      !verify(
+        null,
+        Buffer.from(signed),
+        createPublicKey({ format: 'jwk', key: { kty: 'OKP', crv: 'Ed25519', x: String(fleet.pub) } }),
+        Buffer.from(b.signature, 'base64url'),
+      )
+    )
+      deny()
+    const tenant = String(fleet.tenant)
+    // Past here the holder of the key is asking, so a refusal is on the record.
+    const refuse = (status: number, why: string): never => {
+      event(tenant, 'Fleet enrollment refused: ' + why, b.fleet)
+      throw new Refusal(status, why)
+    }
+    if (fleet.revoked || Number(fleet.expires) <= Date.now()) refuse(403, 'This fleet key is revoked or has ended')
+    if (b.expires <= Date.now() || b.expires > Date.now() + statementLife)
+      refuse(403, 'The statement has ended, or is for longer than an hour')
+    if (db.prepare('SELECT paused FROM stops WHERE tenant=?').get(tenant)?.paused)
+      refuse(423, 'Workspace dispatch paused')
+    const known = db
+      .prepare(
+        'SELECT h.id,h.revoked,f.fleet FROM cli_hosts h LEFT JOIN fleet_hosts f ON f.host=h.id WHERE h.pub=? ORDER BY h.revoked',
+      )
+      .get(b.key)
+    if (known) {
+      // The same computer asking again, its first answer lost. A removed computer's key is never connected again.
+      if (!known.revoked && known.fleet === b.fleet) return { id: String(known.id) }
+      refuse(409, 'A computer with this key is or was connected')
+    }
+    if (enrolledBy(b.fleet) >= Number(fleet.computers))
+      refuse(409, 'This fleet key has connected all the computers it may')
+    const host = randomUUID()
+    db.exec('BEGIN IMMEDIATE')
+    try {
+      db.prepare('INSERT INTO cli_hosts(id,tenant,label,ticket,expires,pub) VALUES(?,?,?,NULL,?,?)').run(
+        host,
+        tenant,
+        b.label,
+        Date.now(),
+        b.key,
+      )
+      db.prepare('INSERT INTO fleet_hosts VALUES(?,?)').run(host, b.fleet)
+      event(tenant, 'Computer connected by a fleet key', host)
+      db.exec('COMMIT')
+    } catch (e) {
+      db.exec('ROLLBACK')
+      throw e
+    }
+    return { id: host }
+  })
   const verified = new WeakMap<FastifyRequest, string>()
   let cleanup = 0
   function identity(r: FastifyRequest) {

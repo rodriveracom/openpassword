@@ -68,3 +68,25 @@ nothing to watch.
   an agent its own account if another must not read its keys.
 - **A key that has been read cannot be taken back.** After revoking, change it at the service.
 - Reading a delivered file is not recorded. Requests, approvals, deliveries, deletions and revokes are.
+
+## Connecting computers without a click for each
+
+For computers an operations team sets up. Make an Ed25519 key pair where only that team can read the private half, and
+give the owner the public half as 43 base64url characters; the owner adds it once under **Workspace → Computers → Fleet
+enrollment keys** with a passkey, choosing how many computers it may connect and for how long.
+
+```sh
+openpassword host fleet request > request.json          # on the new computer, as the account that will serve
+openpassword host fleet sign --fleet ID --key fleet.pem --request request.json > statement.json   # where the key is kept
+openpassword host fleet enroll statement.json           # on the new computer
+```
+
+A statement connects one computer key to one server, within ten minutes by default. The fleet key can do nothing else.
+A computer it connected has no agent access and matches no standing rule. Revoke the key to stop new connections, or
+revoke it and remove its computers.
+
+## Running without a login session (macOS)
+
+`deploy/macos/install-daemons.sh`, run once with sudo, installs the bridge and the keeper as system daemons under a named
+account, from a copy of the client that only root can change. A ZEO_ROOT on a removable or external volume may also need
+the system's permission for that volume.
