@@ -55,7 +55,8 @@ their fingerprint). Setting and removing this needs a passkey. From then on, for
 
 - every use is approved: there is no **Always allow** and no standing rule;
 - only that computer and agent key can be approved for it;
-- an approval can be fetched once, within ten minutes, by `openpassword secret exec`; it is never written to a file;
+- an approval can be fetched once, within ten minutes, by `openpassword secret exec`. OpenPassword and its client never write it to a file; what the command that receives it
+  does with it is that command's responsibility;
 - asking again with another purpose is another request, so the purpose you read is the one you approved;
 - the client prints who approved, and the request's id, for the signer's record.
 

@@ -21,7 +21,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { DatabaseSync } from 'node:sqlite'
-import { createPrivateKey, generateKeyPairSync, randomBytes, sign } from 'node:crypto'
+import { createHash, createPrivateKey, generateKeyPairSync, randomBytes, sign } from 'node:crypto'
 import { service } from '../server/service.ts'
 import { authenticator } from './authenticator.ts'
 import { asksByName, envLine, keeper, keyFilePath, secretAccessCommand, sweep, unreachableLimitMs, zeoRoot } from '../packages/cli/secret-access.ts'
@@ -635,7 +635,7 @@ test('a release signing key asks every time, for one computer and agent key, onc
       'exec',
       ['--agent', 'signer', '--secret', 'SIGNING_KEY=release key', '--purpose', purpose, '--wait', '0', ...extra,
         '--', process.execPath, '-e', 'process.exit(process.env.SIGNING_KEY ? 0 : 3)'],
-      options,
+      { state: 'signer-home', ...options },
     )
   w.addPasskey()
   // Before the rules: a standing rule and a live access exist.
@@ -667,11 +667,31 @@ test('a release signing key asks every time, for one computer and agent key, onc
   assert.ok(lasts > 9 * 60000 && lasts <= 10 * 60000, 'ten minutes: ' + lasts)
   // It is never written to a file, and the refusal does not spend the approval.
   await assert.rejects(
-    w.run('file', ['--agent', 'signer', '--secret', 'K=release key', '--purpose', 'build 1', '--wait', '0', '--to', 's/k.env']),
+    w.run('file', ['--agent', 'signer', '--secret', 'K=release key', '--purpose', 'build 1', '--wait', '0', '--to', 's/k.env'], { state: 'signer-home' }),
     /never written to a file/,
   )
   assert.ok(!existsSync(join(w.root, 's/k.env')))
   assert.equal(await signer('build 1'), 0)
+  // No file was delivered, so a report that one was deleted records nothing.
+  const released = () => w.events().filter((e) => e.startsWith('Key file deleted')).length
+  const before = released()
+  const agents = join(w.base, 'signer-home')
+  const pem = readdirSync(agents, { recursive: true, encoding: 'utf8' }).find((f) => f.endsWith('-signer.pem'))!
+  const path = '/v1/secrets/requests/' + approved.id + '/release',
+    body = JSON.stringify({ reason: 'dropped' })
+  process.env.OPENPASSWORD_HOST_SOCKET = w.first.socket
+  const { hostProof } = await import('@openpassword/client/host-proof')
+  const headers = await hostProof(w.origin, 'POST', path, '', body)
+  const message = ['OpenPassword.agent.1', w.origin, 'POST', path, createHash('sha256').update(body).digest('hex'), headers['OpenPassword-Host']].join('\n')
+  headers['OpenPassword-Agent'] = sign(null, Buffer.from(message), createPrivateKey(readFileSync(join(agents, pem)))).toString('base64url')
+  const report = await fetch(w.origin + path, {
+    method: 'POST',
+    headers: { ...headers, 'content-type': 'application/json', 'openpassword-protocol-version': '1' },
+    body,
+  })
+  assert.equal(report.status, 200)
+  assert.equal(released(), before)
+  assert.equal((await w.list()).requests[0].released, null)
   assert.ok(w.output.some((l) => l.includes('approved by owner, request ' + approved.id)), w.output.join('\n'))
   // One approval, one use: the same command again waits for another tap.
   await assert.rejects(signer('build 1'), waitExit)

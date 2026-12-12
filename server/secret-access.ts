@@ -326,6 +326,9 @@ export function secretAccess(
     const { reason } = z.object({ reason: releaseReason }).strict().parse(r.body)
     const row = own(r)
     return tx(() => {
+      // Only a file that was delivered can have been deleted; the delivery's own event says whether one was.
+      if (!db.prepare("SELECT 1 FROM events WHERE subject=? AND action='Key delivered to a file'").get(String(row.id)))
+        return { ok: true }
       db.prepare('UPDATE secret_access SET released=? WHERE id=?').run(reason, String(row.id))
       event(String(row.tenant), 'Key file deleted: ' + reason, String(row.id))
       return { ok: true }
