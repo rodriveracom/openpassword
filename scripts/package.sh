@@ -57,9 +57,33 @@ out=$root/dist-release
 # removed, so every build locks the same inode. A directory left by a build that was killed still
 # refuses until someone removes it. Both are checked before anything else is changed and the lock
 # is held until exit, so a refused invocation touches nothing and a running build is not disturbed.
-build=/tmp/openpassword-release-build
+# OPENPASSWORD_BUILD_DIR names it for a host that keeps its scratch space elsewhere (for example under
+# its ZEO_ROOT). Every build that is to be compared must use the same value, because the path is part
+# of what Next embeds. The lock file sits beside it.
+build=${OPENPASSWORD_BUILD_DIR:-/tmp/openpassword-release-build}
+case "$build" in
+  /|*/|*//*|*/..|*/../*|*/.|*/./*) echo "package: OPENPASSWORD_BUILD_DIR must be a plain absolute path (no .., ., // or trailing slash): $build" >&2; exit 1 ;;
+  /*) ;;
+  *) echo "package: OPENPASSWORD_BUILD_DIR must be an absolute path: $build" >&2; exit 1 ;;
+esac
+[ -d "${build%/*}" ] || [ -d / -a "${build%/*}" = "" ] || { echo "package: the parent of $build does not exist" >&2; exit 1; }
 lock_file=$build.lock
 command -v flock >/dev/null || { echo "package: flock (util-linux) is required" >&2; exit 1; }
+# The output is replaced as a whole, so the scratch directory and its lock may not lie in it, by name or through a
+# symbolic link.
+scratch_real=$(cd -P "${build%/*}/" && pwd -P)
+checkout_real=$(pwd -P)
+out_real=$checkout_real/dist-release
+if [ -d "$out" ]; then out_real=$(cd -P "$out" && pwd -P); fi
+for place in "$build" "${scratch_real%/}/${build##*/}"; do
+  case "$place/" in
+    "$out"/* | "$out_real"/* | "$checkout_real"/dist-release/*) echo "package: the build directory must not be inside $out: $build" >&2; exit 1 ;;
+  esac
+done
+# One build per checkout, whatever scratch directory each was given: they share dist-release. The lock is on the
+# checkout directory itself, so it leaves no file behind.
+exec 8<"$root"
+flock -n 8 || { echo "package: another build is writing $out" >&2; exit 1; }
 [ ! -L "$lock_file" ] || { echo "package: $lock_file is a symbolic link" >&2; exit 1; }
 { exec 9>>"$lock_file"; } 2>/dev/null || { echo "package: cannot open $lock_file (does another account own it?)" >&2; exit 1; }
 flock -n 9 || { echo "package: another build holds $lock_file" >&2; exit 1; }
