@@ -281,19 +281,19 @@ function FleetKeys({
         }}
       >
         <label>
-          Name
+          Name (Required)
           <input name="label" required maxLength={100} />
         </label>
         <label>
-          Public key (43 characters)
+          Public key (Required, 43 characters)
           <input name="key" required pattern="\s*[A-Za-z0-9_\-]{43}\s*" />
         </label>
         <label>
-          Computers
+          Computers (Required)
           <input name="computers" type="number" min={1} max={50} defaultValue={5} required />
         </label>
         <label>
-          Days
+          Days (Required)
           <input name="days" type="number" min={1} max={365} defaultValue={90} required />
         </label>
         <button type="submit">Add fleet key</button>
