@@ -244,6 +244,7 @@ export function KeyAccess({
             <small>
               Only {i.release_rules!.agent} on “{i.release_rules!.host.label || 'a removed computer'}” (agent key{' '}
               <code>{i.release_rules!.key_fingerprint}</code>) · asks every time · one use, within 10 minutes
+              {i.release_rules!.signer ? ' · signs here, the signing key is never sent' : ''}
             </small>
           </div>
           <button disabled={busy} onClick={() => act('admin/secret-items/' + i.id + '/rules', undefined, 'DELETE')}>
@@ -258,7 +259,11 @@ export function KeyAccess({
             onSubmit={(e) => {
               e.preventDefault()
               const f = new FormData(e.currentTarget)
-              act('admin/secret-items/' + String(f.get('item')) + '/rules', { access_id: String(f.get('asker')) }, 'PUT')
+              act(
+                'admin/secret-items/' + String(f.get('item')) + '/rules',
+                { access_id: String(f.get('asker')), signer: f.get('signer') === 'on' },
+                'PUT',
+              )
             }}
           >
             <label>
@@ -280,6 +285,9 @@ export function KeyAccess({
                   </option>
                 ))}
               </select>
+            </label>
+            <label className="check">
+              <input name="signer" type="checkbox" /> Release signer: its Ed25519 key signs here and is never sent
             </label>
             <small>
               Every use then needs your approval, lasts 10 minutes and can be fetched once. Standing rules and live

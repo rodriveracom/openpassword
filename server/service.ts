@@ -1168,9 +1168,11 @@ function createService(
       item =
         get('SELECT * FROM items WHERE id=? AND tenant=?', id(r), s.tenant) ??
         fail(404, 'Item unavailable')
-    if (s.role !== 'owner' && keyAccess.restricted(item.id)) fail(403, 'Owner required for a release signing key')
+    const value = open(item.envelope, item.id)
+    if (s.role !== 'owner' && (keyAccess.restricted(item.id) || keyAccess.holdsSigningKey(value)))
+      fail(403, 'Owner required for a release signing key')
     event(s.tenant, 'Vault item revealed', item.id)
-    return { value: open(item.envelope, item.id) }
+    return { value }
   })
   api.delete('/admin/items/:id', async (r) => {
     const s = session(r)
@@ -1881,7 +1883,10 @@ function createService(
       fail(404, 'Item unavailable')
     if (keyAccess.restricted(String(item.id)))
       fail(409, 'This item is a release signing key: a connection cannot use it')
-    connectionInput.shape.secret.parse(open(item.envelope, item.id))
+    const value = open(item.envelope, item.id)
+    if (keyAccess.holdsSigningKey(value))
+      fail(409, 'This item holds a release signing key: a connection cannot use it')
+    connectionInput.shape.secret.parse(value)
     run(
       'INSERT INTO connection_items(conn,item) VALUES(?,?) ON CONFLICT(conn) DO UPDATE SET item=excluded.item',
       connection,

@@ -21,7 +21,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { DatabaseSync } from 'node:sqlite'
-import { createHash, createPrivateKey, generateKeyPairSync, randomBytes, sign } from 'node:crypto'
+import { createHash, createPrivateKey, generateKeyPairSync, randomBytes, sign, verify } from 'node:crypto'
 import { service } from '../server/service.ts'
 import { authenticator } from './authenticator.ts'
 import { asksByName, envLine, keeper, keyFilePath, secretAccessCommand, sweep, unreachableLimitMs, zeoRoot } from '../packages/cli/secret-access.ts'
@@ -766,4 +766,208 @@ test('a workspace editor can neither reveal nor delete a release signing key', a
   assert.equal((await w.send('PUT', '/admin/secret-items/' + w.items.openai + '/rules', { access_id: asked.id })).statusCode, 200)
   assert.equal((await reveal()).statusCode, 403)
   assert.equal((await remove()).statusCode, 403)
+})
+
+// A synthetic release signer: a fresh key and made-up Apple material.
+function releaseValue(change: (v: Record<string, any>) => void = () => {}) {
+  const pair = generateKeyPairSync('ed25519')
+  const pem = String(pair.privateKey.export({ format: 'pem', type: 'pkcs8' }))
+  const seed = Buffer.from(String(pair.privateKey.export({ format: 'jwk' }).d), 'base64url')
+  const body = pem.replace(/-----[^-]+-----|\s/g, '')
+  const value: Record<string, any> = {
+    schema: 'openpassword.release-signing/1',
+    ed25519_key: pem,
+    deliver: {
+      apple_p12: Buffer.from('synthetic certificate').toString('base64'),
+      apple_p12_password: 'synthetic-password',
+      notary_key: 'synthetic-notary-key',
+      notary_key_id: 'SYNTHETIC1',
+      notary_issuer: 'synthetic-issuer',
+    },
+  }
+  change(value)
+  const forms = [body, seed.toString('base64').replace(/=+$/, ''), seed.toString('base64url'), seed.toString('hex')]
+  const assertNoSigningKey = (text: string, where: string) => {
+    for (const form of forms) assert.ok(!text.includes(form), where + ' shows the signing key')
+  }
+  return { text: JSON.stringify(value), pem, seed, body, publicKey: pair.publicKey, assertNoSigningKey }
+}
+
+async function signerWorld(t: Parameters<typeof world>[0]) {
+  const w = await world(t)
+  w.addPasskey()
+  const release = releaseValue()
+  const item = (
+    await w.send('POST', '/admin/items', { title: 'Release signer', username: '', value: release.text })
+  ).json().id as string
+  const client = join(w.base, 'client.cjs')
+  writeFileSync(client, 'console.log("synthetic client")\n')
+  const sha256 = createHash('sha256').update(readFileSync(client)).digest('hex')
+  const state = { state: 'signer-home' }
+  const sign_ = (signature: string, command: string[] = [], purpose = 'build 1') =>
+    w.run(
+      'sign',
+      ['--agent', 'release', '--secret', 'release signer', '--purpose', purpose, '--wait', '0', '--in', client,
+        '--signature', join(w.base, signature), ...(command.length ? ['--', ...command] : [])],
+      state,
+    )
+  // A request signed as the signer itself, for what no command sends.
+  const post = async (path: string, body: object) => {
+    const agents = join(w.base, 'signer-home')
+    const pem = readdirSync(agents, { recursive: true, encoding: 'utf8' }).find((f) => f.endsWith('-release.pem'))!
+    const text = JSON.stringify(body)
+    process.env.OPENPASSWORD_HOST_SOCKET = w.first.socket
+    const { hostProof } = await import('@openpassword/client/host-proof')
+    const headers = await hostProof(w.origin, 'POST', path, '', text)
+    const message = ['OpenPassword.agent.1', w.origin, 'POST', path, createHash('sha256').update(text).digest('hex'), headers['OpenPassword-Host']].join('\n')
+    headers['OpenPassword-Agent'] = sign(null, Buffer.from(message), createPrivateKey(readFileSync(join(agents, pem)))).toString('base64url')
+    const r = await fetch(w.origin + path, {
+      method: 'POST',
+      headers: { ...headers, 'content-type': 'application/json', 'openpassword-protocol-version': '1' },
+      body: text,
+    })
+    return { status: r.status, body: await r.text() }
+  }
+  const setSigner = async () => {
+    const [asked] = (await w.list()).requests
+    return w.send('PUT', '/admin/secret-items/' + item + '/rules', { access_id: asked.id, signer: true })
+  }
+  return { ...w, release, item, client, sha256, sign: sign_, post, setSigner }
+}
+
+test('a release signer signs the approved file and never sends its key', async (t) => {
+  const w = await signerWorld(t)
+  const seen: string[] = []
+  const real = globalThis.fetch
+  globalThis.fetch = async (...args) => {
+    const r = await real(...args)
+    seen.push(await r.clone().text())
+    return r
+  }
+  t.after(async () => void (globalThis.fetch = real))
+  await assert.rejects(w.sign('a.sig'), waitExit)
+  assert.equal((await w.setSigner()).statusCode, 200)
+  assert.equal((await w.list()).items.find((i: { id: string }) => i.id === w.item).release_rules.signer, true)
+  assert.match((await w.waiting())[0].purpose, new RegExp('^build 1 sha256:' + w.sha256 + '$'))
+  assert.equal((await w.approve(w.item)).statusCode, 200)
+
+  const out = join(w.base, 'env.json')
+  const dump = [process.execPath, '-e', 'require("fs").writeFileSync(process.argv[1], JSON.stringify(process.env))', out]
+  assert.equal(await w.sign('a.sig', dump), 0)
+  const signature = readFileSync(join(w.base, 'a.sig'))
+  assert.ok(verify(null, readFileSync(w.client), w.release.publicKey, signature), 'the signature verifies')
+  const env = JSON.parse(readFileSync(out, 'utf8'))
+  assert.equal(env.APPLE_P12_PASSWORD, 'synthetic-password')
+  assert.equal(env.NOTARY_KEY_ID, 'SYNTHETIC1')
+  assert.ok(w.events().includes('Release signed, sha256:' + w.sha256))
+  assert.ok(w.output.some((l) => l.startsWith('Signed; approved by owner, request ')))
+  w.release.assertNoSigningKey(readFileSync(out, 'utf8'), 'the command’s environment')
+
+  // One approval, one signature, and no second file is left behind.
+  await assert.rejects(w.sign('b.sig'), waitExit)
+  assert.ok(!existsSync(join(w.base, 'b.sig')))
+  const [used] = (await w.list()).requests.filter((r: { delivered_at: string | null }) => r.delivered_at)
+  const content = readFileSync(w.client).toString('base64')
+  assert.equal((await w.post('/v1/secrets/requests/' + used.id + '/sign', { content })).status, 409)
+
+  // Nor is it sent to anyone who asks for it as an ordinary key.
+  assert.equal((await w.approve(w.item)).statusCode, 200)
+  const [access] = (await w.list()).requests
+  const issued = await w.post('/v1/secrets/requests/' + access.id + '/issue', { delivery: 'command' })
+  assert.equal(issued.status, 409)
+  assert.match(issued.body, /never sent/)
+
+  // The digest is checked here: an approved purpose that does not name the file signs nothing.
+  const other = Buffer.from('another file').toString('base64')
+  const wrong = await w.post('/v1/secrets/requests/' + access.id + '/sign', { content: other })
+  assert.equal(wrong.status, 409)
+  assert.match(wrong.body, /does not name the SHA-256/)
+  // The refusals spent nothing.
+  assert.equal(await w.sign('c.sig'), 0)
+
+  w.release.assertNoSigningKey(seen.join('\n'), 'an answer to the signer')
+  w.release.assertNoSigningKey(w.answers.join('\n'), 'an owner view')
+  w.release.assertNoSigningKey(w.output.join('\n'), 'CLI output')
+  w.release.assertNoSigningKey(JSON.stringify(w.vault('SELECT * FROM events')), 'an event')
+})
+
+test('two signatures cannot come from one approval', async (t) => {
+  const w = await signerWorld(t)
+  await assert.rejects(w.sign('a.sig'), waitExit)
+  assert.equal((await w.setSigner()).statusCode, 200)
+  assert.equal((await w.approve(w.item)).statusCode, 200)
+  const results = await Promise.allSettled([w.sign('b.sig'), w.sign('c.sig')])
+  assert.equal(results.filter((r) => r.status === 'fulfilled').length, 1, JSON.stringify(results))
+  assert.equal([existsSync(join(w.base, 'b.sig')), existsSync(join(w.base, 'c.sig'))].filter(Boolean).length, 1)
+  assert.equal(w.events().filter((e) => e.startsWith('Release signed')).length, 1)
+})
+
+test('a signing value in the wrong layout cannot be made a release signer, and is never sent or linked', async (t) => {
+  const w = await signerWorld(t)
+  await assert.rejects(w.sign('a.sig'), waitExit)
+  const [asked] = (await w.list()).requests
+  const rsa = generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey.export({ format: 'pem', type: 'pkcs8' })
+  const copy = releaseValue()
+  const withKey = (put: (v: Record<string, any>) => void) => {
+    const value = JSON.parse(copy.text)
+    put(value)
+    return JSON.stringify(value)
+  }
+  const wrong = [
+    'not JSON',
+    withKey((v) => (v.extra = 'member')),
+    withKey((v) => delete v.deliver.notary_key),
+    withKey((v) => (v.deliver.extra = 'member')),
+    withKey((v) => (v.ed25519_key = 'not a key')),
+    withKey((v) => (v.ed25519_key = String(rsa))),
+    withKey((v) => (v.deliver.notary_key = copy.pem)),
+    withKey((v) => (v.deliver.notary_issuer = copy.seed.toString('hex'))),
+    withKey((v) => (v.deliver.notary_key_id = copy.seed.toString('base64url'))),
+    withKey((v) => (v.deliver.apple_p12 = Buffer.concat([Buffer.from('x'), copy.seed]).toString('base64'))),
+  ]
+  for (const [n, value] of wrong.entries()) {
+    const id = (await w.send('POST', '/admin/items', { title: 'wrong ' + n, username: '', value })).json().id
+    const set = await w.send('PUT', '/admin/secret-items/' + id + '/rules', { access_id: asked.id, signer: true })
+    assert.equal(set.statusCode, 422, n + ' ' + set.body)
+    copy.assertNoSigningKey(set.body, 'a refusal')
+  }
+  // Before any rules are set on it: no computer receives it whole, no connection uses it, no editor reads it.
+  assert.equal((await w.approve(w.item, { always: true })).statusCode, 200)
+  const issued = await w.post('/v1/secrets/requests/' + asked.id + '/issue', { delivery: 'command' })
+  assert.equal(issued.status, 409)
+  w.release.assertNoSigningKey(issued.body, 'a refusal')
+  const signed = await w.post('/v1/secrets/requests/' + asked.id + '/sign', {
+    content: readFileSync(w.client).toString('base64'),
+  })
+  assert.equal(signed.status, 409)
+  assert.match(signed.body, /not a release signer/)
+  const connection = await w.send('POST', '/admin/connections', {
+    provider: 'stored_secret',
+    label: 'bypass',
+    external_identity: 'bypass',
+    ownership: 'organization',
+    vault_item_id: w.item,
+  })
+  assert.equal(connection.statusCode, 409, connection.body)
+  const made = (await w.send('POST', '/admin/members', { label: 'Example editor', role: 'editor' })).json()
+  const login = await w.api.inject({ method: 'POST', url: '/admin/login', payload: { token: made.token } })
+  const reveal = await w.api.inject({
+    method: 'POST',
+    url: '/admin/items/' + w.item + '/reveal',
+    headers: { cookie: String(login.headers['set-cookie']).split(';')[0] },
+  })
+  assert.equal(reveal.statusCode, 403)
+})
+
+test('an item under signing rules signs nothing unless the owner made it a release signer', async (t) => {
+  const w = await signerWorld(t)
+  await assert.rejects(w.sign('a.sig'), waitExit)
+  const [asked] = (await w.list()).requests
+  const set = await w.send('PUT', '/admin/secret-items/' + w.item + '/rules', { access_id: asked.id })
+  assert.equal(set.statusCode, 200, set.body)
+  assert.equal(set.json().signer, false)
+  assert.equal((await w.approve(w.item)).statusCode, 200)
+  await assert.rejects(w.sign('a.sig'), /not a release signer/)
+  assert.ok(!existsSync(join(w.base, 'a.sig')), 'no empty signature is left')
+  assert.ok(!w.events().some((e) => e.startsWith('Release signed')))
 })

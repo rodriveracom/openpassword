@@ -33,6 +33,7 @@ export const secretAccessUsage = [
   'Usage: openpassword secret exec --agent AGENT --secret VARIABLE=NAME [--secret ...] --purpose TEXT [--hours N] [--wait SECONDS] -- COMMAND [ARGS...]',
   '       openpassword secret file --agent AGENT --secret VARIABLE=NAME [--secret ...] --purpose TEXT [--hours N] [--wait SECONDS] --to PATH-UNDER-ZEO_ROOT',
   '       openpassword secret drop --agent AGENT [--to PATH-UNDER-ZEO_ROOT]',
+  '       openpassword secret sign --agent AGENT --secret NAME --purpose TEXT --in FILE --signature FILE [--wait SECONDS] [-- COMMAND [ARGS...]]',
   '       openpassword secret keeper',
 ].join('\n')
 // How long the keeper keeps a file while it cannot ask the broker whether the access still stands.
@@ -549,7 +550,12 @@ async function toCommand(o: Options, client: OpenPassword, agent: Agent, deps: S
     if (issued.approvedBy)
       (deps.say ?? console.error)('“' + a.name + '” approved by ' + issued.approvedBy + ', request ' + a.id)
   }
-  const child = spawn(o.command[0], o.command.slice(1), { stdio: 'inherit', env: { ...base, ...values } })
+  return runWith(o.command, { ...base, ...values })
+}
+
+// Returns the command's exit status.
+function runWith(command: string[], env: NodeJS.ProcessEnv) {
+  const child = spawn(command[0], command.slice(1), { stdio: 'inherit', env })
   const forward = (['SIGINT', 'SIGTERM', 'SIGHUP'] as const).map((s) => [s, () => child.kill(s)] as const)
   for (const [s, h] of forward) process.on(s, h)
   return new Promise<number>((done, fail) => {
@@ -565,6 +571,81 @@ async function toCommand(o: Options, client: OpenPassword, agent: Agent, deps: S
   })
 }
 
+// What a release signer receives with its signature, as the environment of its command.
+const delivered = {
+  APPLE_P12: 'apple_p12',
+  APPLE_P12_PASSWORD: 'apple_p12_password',
+  NOTARY_KEY: 'notary_key',
+  NOTARY_KEY_ID: 'notary_key_id',
+  NOTARY_ISSUER: 'notary_issuer',
+} as const
+type Signed = { signature: string; approved_by: string; deliver: Record<string, string> }
+
+export function parseSecretSign(args: string[], env: NodeJS.ProcessEnv) {
+  const split = args.indexOf('--')
+  const options = split < 0 ? args : args.slice(0, split),
+    command = split < 0 ? [] : args.slice(split + 1)
+  const single = new Map<string, string>()
+  for (let i = 0; i < options.length; i += 2) {
+    const [flag, value] = [options[i], options[i + 1]]
+    if (value === undefined || single.has(flag) || !['--agent', '--secret', '--purpose', '--in', '--signature', '--wait'].includes(flag))
+      throw Error(secretAccessUsage)
+    single.set(flag, value)
+  }
+  const agent = single.get('--agent') ?? env.OPENPASSWORD_AGENT ?? ''
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/.test(agent)) throw Error('Name the agent with --agent or OPENPASSWORD_AGENT')
+  const name = (single.get('--secret') ?? '').trim(),
+    purpose = (single.get('--purpose') ?? '').trim(),
+    input = single.get('--in'),
+    output = single.get('--signature'),
+    wait = Number(single.get('--wait') ?? env.OPENPASSWORD_SECRET_WAIT ?? 120)
+  if (!name || name.length > 100 || !purpose || !input || !output || (split >= 0 && !command.length))
+    throw Error(secretAccessUsage)
+  if (!Number.isFinite(wait) || wait < 0 || wait > 3600) throw Error('--wait is a number of seconds from 0 to 3600')
+  return { agent, name, purpose, input, output, waitMs: wait * 1000, command }
+}
+
+async function toSignature(args: string[], deps: SecretAccessDeps) {
+  const env = deps.env ?? process.env
+  const o = parseSecretSign(args, env)
+  const content = readFileSync(o.input)
+  // The owner approves these bytes: their digest is part of the purpose, and the broker checks it.
+  const purpose = o.purpose + ' sha256:' + createHash('sha256').update(content).digest('hex')
+  if (purpose.length > 200) throw Error('--purpose may be up to 128 characters: the file’s SHA-256 is added to it')
+  if (o.command.length)
+    for (const variable of Object.keys(delivered))
+      if (env[variable] !== undefined) throw Error(variable + ' is already set in this environment; unset it first')
+  if (lstatSync(o.output, { throwIfNoEntry: false })) throw Error(o.output + ' already exists')
+  const base = { ...env }
+  const origin = new URL(deps.origin).origin
+  const agent = agentKey(env, origin, o.agent)
+  const client = agentClient(origin, agent)
+  const [access] = await approved(
+    client,
+    agent,
+    { agent: o.agent, wanted: [{ variable: o.name, name: o.name }], purpose, hours: 1, waitMs: o.waitMs, command: [], to: undefined },
+    deps,
+  )
+  // Opened before the one use is spent, so a place that cannot be written to costs no approval.
+  const file = openSync(o.output, 'wx', 0o644)
+  let signed: Signed
+  try {
+    signed = await client.request<Signed>('/v1/secrets/requests/' + access.id + '/sign', {
+      content: content.toString('base64'),
+    })
+    writeSync(file, Buffer.from(signed.signature, 'base64'))
+  } catch (e) {
+    unlinkSync(o.output)
+    throw e
+  } finally {
+    closeSync(file)
+  }
+  ;(deps.say ?? console.error)('Signed; approved by ' + signed.approved_by + ', request ' + access.id)
+  if (!o.command.length) return 0
+  const values = Object.fromEntries(Object.entries(delivered).map(([variable, member]) => [variable, signed.deliver[member]]))
+  return runWith(o.command, { ...base, ...values })
+}
+
 // Returns the exit status.
 export async function secretAccessCommand(verb: string, args: string[], deps: SecretAccessDeps): Promise<number> {
   const env = deps.env ?? process.env
@@ -572,6 +653,7 @@ export async function secretAccessCommand(verb: string, args: string[], deps: Se
     await keeper(deps)
     return 0
   }
+  if (verb === 'sign') return toSignature(args, deps)
   if (verb !== 'exec' && verb !== 'file' && verb !== 'drop') throw Error(secretAccessUsage)
   const o = parseSecretAccess(verb, args, env)
   // A file left past its end by a stopped keeper goes before anything else happens.

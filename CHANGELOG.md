@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **A release can be signed without the signing key leaving OpenPassword.** A release signer item holds the Ed25519 client key and the Apple signing material; `openpassword secret sign` gets one approval, has OpenPassword sign the file whose SHA-256 that approval names, and gives the Apple material to one command. See [a release signer](docs/key-access.md#a-release-signer).
 - **A vault item can be held as a release signing key.** The owner names the one computer and agent key that may ask for it (passkey required); every use is then approved, can be fetched once within ten minutes, goes to one command's environment and never to a file written by OpenPassword or its client, and names who approved. A file deletion is now recorded only for a key that was delivered to a file. No standing rule or agent access can use it. Adds tables and alters none; an older release ignores the rules, so delete such an item before going back. See [release signing keys](docs/key-access.md#release-signing-keys).
 
 ## 0.5.7 · 2026-12-12

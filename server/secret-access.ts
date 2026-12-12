@@ -9,12 +9,16 @@
 // An item the owner has put under release signing rules is stricter: every use is approved (no standing rule), only the
 // named computer and agent key can be approved for it, an approval ends at its first fetch or after ten minutes, and the
 // answer names who approved.
+//
+// An item under those rules may also be a release signer: its Ed25519 key signs here, for the file whose digest the
+// approved purpose names, and is never sent. The same one use delivers the rest of what a release needs.
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import type { DatabaseSync } from 'node:sqlite'
-import { createPublicKey, createHash, randomUUID, verify } from 'node:crypto'
+import { createPublicKey, createHash, randomUUID, sign, verify } from 'node:crypto'
 import { z } from 'zod'
 import { Refusal } from './refusal.ts'
 import { digest } from './store.ts'
+import { holdsSigningKey, releaseSigner } from './release-signing.ts'
 
 // An unanswered request lapses after a day, so abandoned ones do not fill a computer's places for good.
 export const secretAccessLimits = { waiting: 20, waitingMs: 86400000, maxHours: 720, signingMs: 600000 } as const
@@ -55,7 +59,12 @@ export type SecretAccessView = {
   delivered_at: string | null
   released: string | null
 }
-export type ReleaseRuleView = { agent: string; key_fingerprint: string; host: { id: string; label: string } }
+export type ReleaseRuleView = {
+  agent: string
+  key_fingerprint: string
+  host: { id: string; label: string }
+  signer: boolean
+}
 export type SecretRuleView = {
   id: string
   name: string
@@ -90,6 +99,8 @@ export function secretAccess(
     CREATE INDEX IF NOT EXISTS secret_access_tenant ON secret_access(tenant,state);
     CREATE TABLE IF NOT EXISTS secret_rules(id TEXT PRIMARY KEY,tenant TEXT NOT NULL,host TEXT NOT NULL,agent TEXT NOT NULL,key TEXT NOT NULL,name TEXT NOT NULL,item TEXT NOT NULL,hours INTEGER NOT NULL,expires INTEGER,created INTEGER NOT NULL,UNIQUE(host,key,agent,name));
     CREATE TABLE IF NOT EXISTS item_release_rules(item TEXT PRIMARY KEY,tenant TEXT NOT NULL,host TEXT NOT NULL,agent TEXT NOT NULL,key TEXT NOT NULL,created INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS release_signers(item TEXT PRIMARY KEY);
+    CREATE TRIGGER IF NOT EXISTS release_signer_ruleless AFTER DELETE ON item_release_rules BEGIN DELETE FROM release_signers WHERE item=OLD.item; END;
     CREATE TABLE IF NOT EXISTS secret_approvers(access TEXT PRIMARY KEY,approver TEXT NOT NULL);
     CREATE TRIGGER IF NOT EXISTS release_rules_item_deleted AFTER DELETE ON items BEGIN DELETE FROM item_release_rules WHERE item=OLD.id; END;`)
   const { event, tx } = broker
@@ -109,6 +120,7 @@ export function secretAccess(
       : undefined
   const releaseRules = (item: unknown) =>
     item ? db.prepare('SELECT * FROM item_release_rules WHERE item=?').get(String(item)) : undefined
+  const signs = (item: unknown) => !!db.prepare('SELECT 1 FROM release_signers WHERE item=?').get(String(item))
   const boundTo = (rules: Row, row: Row) => rules.host === row.host && rules.key === row.key
   const approvedBy = (access: unknown) =>
     String(db.prepare('SELECT approver FROM secret_approvers WHERE access=?').get(String(access))?.approver ?? '')
@@ -306,6 +318,7 @@ export function secretAccess(
       const item = itemOf(row.tenant, row.item)!
       const value = broker.open(String(item.envelope), String(item.id))
       if (typeof value !== 'string') fail(409, 'The key is not available')
+      if (signs(row.item) || holdsSigningKey(value)) fail(409, 'This key signs inside OpenPassword and is never sent')
       const now = Date.now()
       if (rules) {
         // One statement claims the single use and ends the access, so two fetches cannot both have it.
@@ -320,6 +333,53 @@ export function secretAccess(
         String(row.id),
       )
       return { value, expires_at: iso(row.expires), ...(rules ? { approved_by: approvedBy(row.id) } : {}) }
+    })
+  })
+  // The whole client file goes up in one body, so this route alone takes a large one.
+  api.post('/v1/secrets/requests/:id/sign', { bodyLimit: 4194304 }, async (r: FastifyRequest, reply: FastifyReply) => {
+    const b = z
+      .object({ content: z.string().min(4).regex(/^[A-Za-z0-9+/]+={0,2}$/) })
+      .strict()
+      .parse(r.body)
+    const row = own(r)
+    reply.header('Cache-Control', 'no-store')
+    return tx(() => {
+      if (broker.paused(String(row.tenant))) fail(423, 'Workspace dispatch paused')
+      const rules = releaseRules(row.item)
+      if (row.delivered) fail(409, 'This approval was for one use and it has been used. Ask again')
+      const state = stateOf(row)
+      if (state !== 'approved') fail(409, 'This access is ' + state + ', so nothing is signed')
+      if (!rules || !signs(row.item)) fail(409, 'This item is not a release signer')
+      if (!boundTo(rules, row)) fail(409, 'This key is bound to another computer or agent key')
+      const content = Buffer.from(b.content, 'base64'),
+        sha256 = createHash('sha256').update(content).digest('hex')
+      // Computed here, so the approval covers these bytes whatever the signer says it is signing.
+      if (!String(row.purpose).split(/[^0-9a-f]+/).includes(sha256))
+        fail(409, 'The approved purpose does not name the SHA-256 of this file')
+      const item = itemOf(row.tenant, row.item)!
+      const signer = releaseSigner(broker.open(String(item.envelope), String(item.id)))
+      if (typeof signer === 'string') return fail(409, signer)
+      const signature = sign(null, content, signer.key).toString('base64')
+      const now = Date.now()
+      const claimed = db
+        .prepare('UPDATE secret_access SET delivered=?,expires=? WHERE id=? AND delivered IS NULL')
+        .run(now, now, String(row.id)).changes
+      if (!claimed) fail(409, 'This approval was for one use and it has been used. Ask again')
+      event(String(row.tenant), 'Release signed, sha256:' + sha256, String(row.id))
+      const d = signer.deliver
+      // Named one by one: nothing else in the value can reach an answer.
+      return {
+        signature,
+        sha256,
+        approved_by: approvedBy(row.id),
+        deliver: {
+          apple_p12: d.apple_p12,
+          apple_p12_password: d.apple_p12_password,
+          notary_key: d.notary_key,
+          notary_key_id: d.notary_key_id,
+          notary_issuer: d.notary_issuer,
+        },
+      }
     })
   })
   api.post('/v1/secrets/requests/:id/release', async (r) => {
@@ -369,6 +429,7 @@ export function secretAccess(
       agent: String(rules.agent),
       key_fingerprint: agentKeyFingerprint(String(rules.key)),
       host: { id: String(rules.host), label: host ? String(host.label) : '' },
+      signer: signs(item),
     }
   }
   // Putting an item under the rules, or taking it out, ends everything granted under the other terms.
@@ -528,9 +589,17 @@ export function secretAccess(
   api.put('/admin/secret-items/:id/rules', async (r) => {
     const s = owner(r),
       item = z.object({ id: z.string().min(1).max(100) }).parse(r.params).id,
-      { access_id } = z.object({ access_id: z.string().uuid() }).strict().parse(r.body)
+      { access_id, signer } = z
+        .object({ access_id: z.string().uuid(), signer: z.boolean().default(false) })
+        .strict()
+        .parse(r.body)
     return tx(() => {
-      if (!itemOf(s.tenant, item)) fail(404, 'Item unavailable')
+      const held = itemOf(s.tenant, item) ?? fail(404, 'Item unavailable')
+      if (signer) {
+        // An item's value cannot be edited, so what is checked here is what will be used.
+        const checked = releaseSigner(broker.open(String(held.envelope), String(held.id)))
+        if (typeof checked === 'string') fail(422, checked)
+      }
       // An agent access would use or reveal the key under its own terms, to whoever holds that access.
       if (db.prepare('SELECT 1 FROM connection_items l JOIN connections c ON c.id=l.conn WHERE l.item=?').get(item))
         fail(409, 'A connection uses this item. Store the signing key as an item of its own')
@@ -546,8 +615,10 @@ export function secretAccess(
         String(from.key),
         Date.now(),
       )
+      db.prepare('DELETE FROM release_signers WHERE item=?').run(item)
+      if (signer) db.prepare('INSERT INTO release_signers VALUES(?)').run(item)
       endGrants(s.tenant, item)
-      event(s.tenant, 'Release signing rules set', item)
+      event(s.tenant, signer ? 'Release signer set' : 'Release signing rules set', item)
       return releaseRuleView(s.tenant, item)
     })
   })
@@ -566,6 +637,7 @@ export function secretAccess(
   return {
     // Whether an item is under release signing rules, so that no other way of using it is opened.
     restricted: (item: string) => !!releaseRules(item),
+    holdsSigningKey,
     // The requests waiting for this owner, for the Approvals list and its count.
     waiting: (tenant: string) =>
       db

@@ -64,6 +64,31 @@ Such an item cannot be used by an agent access, and only the owner can reveal or
 do not change who can read the item on the server itself. A release older than these rules ignores them: before going
 back to one, delete the item.
 
+### A release signer
+
+One approval per release, and the Ed25519 key never leaves OpenPassword. The item's value is exactly:
+
+```json
+{ "schema": "openpassword.release-signing/1",
+  "ed25519_key": "<PKCS#8 PEM>",
+  "deliver": { "apple_p12": "<base64>", "apple_p12_password": "...", "notary_key": "...",
+               "notary_key_id": "...", "notary_issuer": "..." } }
+```
+
+Set its signing rules with **Release signer** ticked; a value in any other layout, or one whose `deliver` members contain
+the key, is refused. Then the signer runs:
+
+```sh
+openpassword secret sign --agent release --secret "release signer" --purpose "0.6.0 client" \
+  --in openpassword-cli.cjs --signature openpassword-cli.sig -- ./sign-and-notarize.sh
+```
+
+The file's SHA-256 is added to the purpose you approve, and OpenPassword signs only the file that has it. The one use
+writes the signature and gives the command `APPLE_P12`, `APPLE_P12_PASSWORD`, `NOTARY_KEY`, `NOTARY_KEY_ID` and
+`NOTARY_ISSUER` in its environment; what the command does with them is its responsibility. The file is signed before the
+command runs, so nothing the command changes is covered. A value in this layout is never sent whole and no agent access
+can use it, even before its rules are set. The owner can still reveal it in the console.
+
 ## The file
 
 Mode 0600, owned by the account that asked. It is refused under a git repository, through a symbolic link, in a
