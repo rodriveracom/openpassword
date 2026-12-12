@@ -2,13 +2,13 @@
 // Keys that agents ask for by name: what waits for the owner, what is out now, and the standing rules. The list reads
 // itself again every few seconds while the page is visible, so a request appears without a reload.
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { SecretAccessView, SecretRuleView } from '../server/secret-access'
+import type { ReleaseRuleView, SecretAccessView, SecretRuleView } from '../server/secret-access'
 
 type Request = (path: string, body?: unknown, method?: string) => Promise<any>
 type Listing = {
   requests: SecretAccessView[]
   rules: SecretRuleView[]
-  items: { id: string; title: string; username: string }[]
+  items: { id: string; title: string; username: string; release_rules: ReleaseRuleView | null }[]
 }
 
 const when = (iso: string) =>
@@ -70,6 +70,9 @@ export function KeyAccess({
     })
   if (problem && !listing) return <p role="alert">{problem}</p>
   if (!listing) return <p role="status">Reading key requests…</p>
+  const signing = listing.items.filter((i) => i.release_rules),
+    // Every computer and agent key that has asked, newest first.
+    askers = [...new Map(listing.requests.map((r) => [r.host.id + r.key_fingerprint + r.agent, r])).values()]
   const waiting = listing.requests.filter((r) => r.state === 'waiting'),
     live = listing.requests.filter((r) => r.state === 'approved'),
     known = [...new Map(listing.requests.filter((r) => (r.state === 'approved' || r.state === 'revoked' || r.state === 'expired')).map((r) => [r.host.id + r.key_fingerprint + r.agent, r])).values()]
@@ -109,6 +112,7 @@ export function KeyAccess({
                   <option key={i.id} value={i.id}>
                     {i.title}
                     {i.username ? ' · ' + i.username : ''}
+                    {i.release_rules ? ' · release signing key: one use, within 10 minutes' : ''}
                   </option>
                 ))}
               </select>
@@ -228,6 +232,61 @@ export function KeyAccess({
             </label>
             <button disabled={busy} type="submit">
               Allow
+            </button>
+          </form>
+        </details>
+      )}
+      {signing.length > 0 && <h2>Release signing keys</h2>}
+      {signing.map((i) => (
+        <article key={i.id}>
+          <div className="grow">
+            <strong>{i.title}</strong>
+            <small>
+              Only {i.release_rules!.agent} on “{i.release_rules!.host.label || 'a removed computer'}” (agent key{' '}
+              <code>{i.release_rules!.key_fingerprint}</code>) · asks every time · one use, within 10 minutes
+            </small>
+          </div>
+          <button disabled={busy} onClick={() => act('admin/secret-items/' + i.id + '/rules', undefined, 'DELETE')}>
+            Remove signing rules
+          </button>
+        </article>
+      ))}
+      {askers.length > 0 && listing.items.length > 0 && (
+        <details>
+          <summary>Make a key a release signing key</summary>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault()
+              const f = new FormData(e.currentTarget)
+              act('admin/secret-items/' + String(f.get('item')) + '/rules', { access_id: String(f.get('asker')) }, 'PUT')
+            }}
+          >
+            <label>
+              Vault item
+              <select name="item" required>
+                {listing.items.map((i) => (
+                  <option key={i.id} value={i.id}>
+                    {i.title}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              The only computer and agent that may ask
+              <select name="asker" required>
+                {askers.map((r) => (
+                  <option key={r.id} value={r.id}>
+                    {r.agent} on {r.host.label || r.host.id} ({r.key_fingerprint})
+                  </option>
+                ))}
+              </select>
+            </label>
+            <small>
+              Every use then needs your approval, lasts 10 minutes and can be fetched once. Standing rules and live
+              access for this item end now.
+            </small>
+            <button disabled={busy} type="submit">
+              Set signing rules
             </button>
           </form>
         </details>

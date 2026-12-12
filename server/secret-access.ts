@@ -5,6 +5,10 @@
 // agent's signature over that same request (`OpenPassword-Agent`). An agent is a name and its own key. A rule names the
 // key, so another key under the same agent name matches nothing and waits for the owner. No value is stored here, and
 // none appears in an event, a view or a refusal: it is read from the vault item when it is issued.
+//
+// An item the owner has put under release signing rules is stricter: every use is approved (no standing rule), only the
+// named computer and agent key can be approved for it, an approval ends at its first fetch or after ten minutes, and the
+// answer names who approved.
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import type { DatabaseSync } from 'node:sqlite'
 import { createPublicKey, createHash, randomUUID, verify } from 'node:crypto'
@@ -13,7 +17,7 @@ import { Refusal } from './refusal.ts'
 import { digest } from './store.ts'
 
 // An unanswered request lapses after a day, so abandoned ones do not fill a computer's places for good.
-export const secretAccessLimits = { waiting: 20, waitingMs: 86400000, maxHours: 720 } as const
+export const secretAccessLimits = { waiting: 20, waitingMs: 86400000, maxHours: 720, signingMs: 600000 } as const
 
 const agentName = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/)
 // What the agent calls the key. The owner chooses which item it is, so it need not be an item's title.
@@ -51,6 +55,7 @@ export type SecretAccessView = {
   delivered_at: string | null
   released: string | null
 }
+export type ReleaseRuleView = { agent: string; key_fingerprint: string; host: { id: string; label: string } }
 export type SecretRuleView = {
   id: string
   name: string
@@ -83,7 +88,10 @@ export function secretAccess(
   db.exec(`CREATE TABLE IF NOT EXISTS secret_access(id TEXT PRIMARY KEY,tenant TEXT NOT NULL,host TEXT NOT NULL,agent TEXT NOT NULL,key TEXT NOT NULL,name TEXT NOT NULL,purpose TEXT NOT NULL,hours INTEGER NOT NULL,state TEXT NOT NULL,item TEXT,rule TEXT,created INTEGER NOT NULL,decided INTEGER,expires INTEGER,delivered INTEGER,released TEXT);
     CREATE INDEX IF NOT EXISTS secret_access_agent ON secret_access(host,key,name);
     CREATE INDEX IF NOT EXISTS secret_access_tenant ON secret_access(tenant,state);
-    CREATE TABLE IF NOT EXISTS secret_rules(id TEXT PRIMARY KEY,tenant TEXT NOT NULL,host TEXT NOT NULL,agent TEXT NOT NULL,key TEXT NOT NULL,name TEXT NOT NULL,item TEXT NOT NULL,hours INTEGER NOT NULL,expires INTEGER,created INTEGER NOT NULL,UNIQUE(host,key,agent,name));`)
+    CREATE TABLE IF NOT EXISTS secret_rules(id TEXT PRIMARY KEY,tenant TEXT NOT NULL,host TEXT NOT NULL,agent TEXT NOT NULL,key TEXT NOT NULL,name TEXT NOT NULL,item TEXT NOT NULL,hours INTEGER NOT NULL,expires INTEGER,created INTEGER NOT NULL,UNIQUE(host,key,agent,name));
+    CREATE TABLE IF NOT EXISTS item_release_rules(item TEXT PRIMARY KEY,tenant TEXT NOT NULL,host TEXT NOT NULL,agent TEXT NOT NULL,key TEXT NOT NULL,created INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS secret_approvers(access TEXT PRIMARY KEY,approver TEXT NOT NULL);
+    CREATE TRIGGER IF NOT EXISTS release_rules_item_deleted AFTER DELETE ON items BEGIN DELETE FROM item_release_rules WHERE item=OLD.id; END;`)
   const { event, tx } = broker
   function fail(status: number, message: string): never {
     throw new Refusal(status, message)
@@ -99,6 +107,11 @@ export function secretAccess(
           .prepare('SELECT id,title,envelope FROM items WHERE id=? AND tenant=?')
           .get(String(item), String(tenant))
       : undefined
+  const releaseRules = (item: unknown) =>
+    item ? db.prepare('SELECT * FROM item_release_rules WHERE item=?').get(String(item)) : undefined
+  const boundTo = (rules: Row, row: Row) => rules.host === row.host && rules.key === row.key
+  const approvedBy = (access: unknown) =>
+    String(db.prepare('SELECT approver FROM secret_approvers WHERE access=?').get(String(access))?.approver ?? '')
   // Whether an approved access still hands out its key: not past its end, its computer still connected and its item
   // still in the vault.
   function stateOf(row: Row): SecretAccessState {
@@ -198,6 +211,7 @@ export function secretAccess(
     state: stateOf(row),
     expires_at: iso(row.expires),
     approve_url: broker.origin + '/approvals',
+    ...(stateOf(row) === 'approved' && releaseRules(row.item) ? { approved_by: approvedBy(row.id) } : {}),
   })
 
   api.post('/v1/secrets/requests', async (r) => {
@@ -215,7 +229,14 @@ export function secretAccess(
           "SELECT * FROM secret_access WHERE host=? AND key=? AND agent=? AND name=? AND state IN ('waiting','approved') ORDER BY created DESC",
         )
         .get(hostId, b.key, b.agent, b.name)
-      if (earlier && ['waiting', 'approved'].includes(stateOf(earlier))) {
+      // An approval of a signing key is for the purpose the owner read, so another purpose is another request.
+      const superseded =
+        earlier && stateOf(earlier) === 'approved' && releaseRules(earlier.item) && earlier.purpose !== b.purpose
+      if (superseded) {
+        db.prepare("UPDATE secret_access SET state='revoked',decided=? WHERE id=?").run(Date.now(), String(earlier.id))
+        event(tenant, 'Key access replaced by a new request', String(earlier.id))
+      }
+      if (earlier && !superseded && ['waiting', 'approved'].includes(stateOf(earlier))) {
         if (earlier.state === 'waiting')
           db.prepare('UPDATE secret_access SET purpose=?,hours=? WHERE id=?').run(
             b.purpose,
@@ -229,7 +250,7 @@ export function secretAccess(
           'SELECT * FROM secret_rules WHERE tenant=? AND host=? AND key=? AND agent=? AND name=? AND (expires IS NULL OR expires>?)',
         )
         .get(tenant, hostId, b.key, b.agent, b.name, Date.now())
-      const standing = rule && itemOf(tenant, rule.item) ? rule : undefined
+      const standing = rule && itemOf(tenant, rule.item) && !releaseRules(rule.item) ? rule : undefined
       if (!standing) {
         const waiting = db
           .prepare("SELECT count(*) AS n FROM secret_access WHERE host=? AND state='waiting' AND created>?")
@@ -276,24 +297,38 @@ export function secretAccess(
     reply.header('Cache-Control', 'no-store')
     return tx(() => {
       if (broker.paused(String(row.tenant))) fail(423, 'Workspace dispatch paused')
+      const rules = releaseRules(row.item)
+      if (rules && row.delivered) fail(409, 'This approval was for one use and it has been used. Ask again')
       const state = stateOf(row)
       if (state !== 'approved') fail(409, 'This access is ' + state + ', so the key is not sent')
+      if (rules && !boundTo(rules, row)) fail(409, 'This key is bound to another computer or agent key')
+      if (rules && b.delivery === 'file') fail(409, 'This key is for one command and is never written to a file')
       const item = itemOf(row.tenant, row.item)!
       const value = broker.open(String(item.envelope), String(item.id))
       if (typeof value !== 'string') fail(409, 'The key is not available')
-      db.prepare('UPDATE secret_access SET delivered=?,released=NULL WHERE id=?').run(Date.now(), String(row.id))
+      const now = Date.now()
+      if (rules) {
+        // One statement claims the single use and ends the access, so two fetches cannot both have it.
+        const claimed = db
+          .prepare('UPDATE secret_access SET delivered=?,expires=? WHERE id=? AND delivered IS NULL')
+          .run(now, now, String(row.id)).changes
+        if (!claimed) fail(409, 'This approval was for one use and it has been used. Ask again')
+      } else db.prepare('UPDATE secret_access SET delivered=?,released=NULL WHERE id=?').run(now, String(row.id))
       event(
         String(row.tenant),
         b.delivery === 'file' ? 'Key delivered to a file' : 'Key delivered to a command',
         String(row.id),
       )
-      return { value, expires_at: iso(row.expires) }
+      return { value, expires_at: iso(row.expires), ...(rules ? { approved_by: approvedBy(row.id) } : {}) }
     })
   })
   api.post('/v1/secrets/requests/:id/release', async (r) => {
     const { reason } = z.object({ reason: releaseReason }).strict().parse(r.body)
     const row = own(r)
     return tx(() => {
+      // Only a file that was delivered can have been deleted; the delivery's own event says whether one was.
+      if (!db.prepare("SELECT 1 FROM events WHERE subject=? AND action='Key delivered to a file'").get(String(row.id)))
+        return { ok: true }
       db.prepare('UPDATE secret_access SET released=? WHERE id=?').run(reason, String(row.id))
       event(String(row.tenant), 'Key file deleted: ' + reason, String(row.id))
       return { ok: true }
@@ -319,8 +354,36 @@ export function secretAccess(
     items: db
       .prepare('SELECT id,title,username FROM items WHERE tenant=? ORDER BY title')
       .all(tenant)
-      .map((i) => ({ id: String(i.id), title: String(i.title), username: String(i.username) })),
+      .map((i) => ({
+        id: String(i.id),
+        title: String(i.title),
+        username: String(i.username),
+        release_rules: releaseRuleView(tenant, i.id),
+      })),
   })
+  function releaseRuleView(tenant: string, item: unknown): ReleaseRuleView | null {
+    const rules = releaseRules(item)
+    if (!rules) return null
+    const host = hostOf(tenant, rules.host)
+    return {
+      agent: String(rules.agent),
+      key_fingerprint: agentKeyFingerprint(String(rules.key)),
+      host: { id: String(rules.host), label: host ? String(host.label) : '' },
+    }
+  }
+  // Putting an item under the rules, or taking it out, ends everything granted under the other terms.
+  function endGrants(tenant: string, item: string) {
+    for (const rule of db.prepare('SELECT id FROM secret_rules WHERE item=?').all(item)) {
+      db.prepare('DELETE FROM secret_rules WHERE id=?').run(String(rule.id))
+      event(tenant, 'Standing key rule removed', String(rule.id))
+    }
+    for (const row of db
+      .prepare("SELECT id FROM secret_access WHERE item=? AND state='approved' AND expires>?")
+      .all(item, Date.now())) {
+      db.prepare("UPDATE secret_access SET state='revoked',decided=? WHERE id=?").run(Date.now(), String(row.id))
+      event(tenant, 'Key access revoked', String(row.id))
+    }
+  }
   function addRule(tenant: string, from: Row, name: string, item: string, maxHours: number, until: number | null) {
     const rule = randomUUID()
     db.prepare(
@@ -361,13 +424,19 @@ export function secretAccess(
         fail(409, 'This is not the request you were shown. Reload the page')
       if (!hostOf(s.tenant, row.host)) fail(409, 'The computer that asked has been removed')
       if (!itemOf(s.tenant, b.item_id)) fail(404, 'Item unavailable')
+      const rules = releaseRules(b.item_id)
+      if (rules && b.always) fail(409, 'This key asks every time: it cannot be always allowed')
+      if (rules && !boundTo(rules, row)) fail(409, 'This key is bound to another computer or agent key')
       const now = Date.now()
+      // A record of who approved: the owner's sign-in name where there is one.
+      const name = db.prepare("SELECT username FROM profile_password WHERE id='owner'").get()?.username
+      db.prepare('INSERT OR REPLACE INTO secret_approvers VALUES(?,?)').run(String(row.id), String(name ?? 'owner'))
       const rule = b.always ? addRule(s.tenant, row, String(row.name), b.item_id, b.hours, null) : null
       db.prepare("UPDATE secret_access SET state='approved',item=?,hours=?,decided=?,expires=?,rule=? WHERE id=?").run(
         b.item_id,
         b.hours,
         now,
-        now + b.hours * 3600000,
+        now + (rules ? secretAccessLimits.signingMs : b.hours * 3600000),
         rule,
         String(row.id),
       )
@@ -422,6 +491,7 @@ export function secretAccess(
           .get(b.access_id, s.tenant) ?? fail(404, 'Choose an agent you have approved before')
       if (!hostOf(s.tenant, from.host)) fail(409, 'That computer has been removed')
       if (!itemOf(s.tenant, b.item_id)) fail(404, 'Item unavailable')
+      if (releaseRules(b.item_id)) fail(409, 'This key asks every time: it cannot have a standing rule')
       const rule = addRule(
         s.tenant,
         from,
@@ -454,7 +524,48 @@ export function secretAccess(
     })
   })
 
+  // Release signing rules for an item. The computer and agent key are those of a request the owner has seen.
+  api.put('/admin/secret-items/:id/rules', async (r) => {
+    const s = owner(r),
+      item = z.object({ id: z.string().min(1).max(100) }).parse(r.params).id,
+      { access_id } = z.object({ access_id: z.string().uuid() }).strict().parse(r.body)
+    return tx(() => {
+      if (!itemOf(s.tenant, item)) fail(404, 'Item unavailable')
+      // An agent access would use or reveal the key under its own terms, to whoever holds that access.
+      if (db.prepare('SELECT 1 FROM connection_items l JOIN connections c ON c.id=l.conn WHERE l.item=?').get(item))
+        fail(409, 'A connection uses this item. Store the signing key as an item of its own')
+      const from =
+        db.prepare('SELECT * FROM secret_access WHERE id=? AND tenant=?').get(access_id, s.tenant) ??
+        fail(404, 'Choose a computer and agent that has asked for a key')
+      if (!hostOf(s.tenant, from.host)) fail(409, 'That computer has been removed')
+      db.prepare('INSERT OR REPLACE INTO item_release_rules VALUES(?,?,?,?,?,?)').run(
+        item,
+        s.tenant,
+        String(from.host),
+        String(from.agent),
+        String(from.key),
+        Date.now(),
+      )
+      endGrants(s.tenant, item)
+      event(s.tenant, 'Release signing rules set', item)
+      return releaseRuleView(s.tenant, item)
+    })
+  })
+  api.delete('/admin/secret-items/:id/rules', async (r) => {
+    const s = owner(r),
+      item = z.object({ id: z.string().min(1).max(100) }).parse(r.params).id
+    return tx(() => {
+      const removed = db.prepare('DELETE FROM item_release_rules WHERE item=? AND tenant=?').run(item, s.tenant)
+      if (!removed.changes) fail(404, 'That item has no release signing rules')
+      endGrants(s.tenant, item)
+      event(s.tenant, 'Release signing rules removed', item)
+      return { ok: true }
+    })
+  })
+
   return {
+    // Whether an item is under release signing rules, so that no other way of using it is opened.
+    restricted: (item: string) => !!releaseRules(item),
     // The requests waiting for this owner, for the Approvals list and its count.
     waiting: (tenant: string) =>
       db
