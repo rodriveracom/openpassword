@@ -248,3 +248,20 @@ test('a reveal takes no arguments', async (t) => {
   assert.equal((db.prepare("SELECT COUNT(*) AS n FROM runs WHERE op='stored_secret.reveal'").get() as { n: number }).n, 0)
   db.close()
 })
+
+test('a link an earlier release made to a release signing value hands nothing out', async (t) => {
+  const b = await broker(t)
+  const g = await b.grantFor([op], true)
+  b.enroll()
+  assert.equal((await b.allow()).statusCode, 200)
+  const marker = 'synthetic-signing-key-marker'
+  const value = JSON.stringify({ schema: 'openpassword.release-signing/1', ed25519_key: marker })
+  const item = (await b.send('POST', '/admin/items', { title: 'Signer', username: '', value }, b.h)).json().id as string
+  // As an upgraded vault holds it: the connection's credential is the linked item.
+  b.dbRun("UPDATE connections SET secret='' WHERE id=?", b.connection)
+  b.dbRun('INSERT INTO connection_items(conn,item) VALUES(?,?)', b.connection, item)
+  const refused = await b.reveal(g.token!, 'after-upgrade')
+  assert.equal(refused.statusCode, 409, refused.body)
+  assert.match(refused.body, /release signing key/)
+  assert.ok(!refused.body.includes(marker))
+})

@@ -47,6 +47,48 @@ purpose. Choose the vault item and how long, then **Approve**. Tick **Always all
 from this computer without asking. A rule names the agent's key: another account using the same agent name waits for
 you. Items in a Private vault cannot be sent, since the server cannot read them.
 
+## Release signing keys
+
+A key that signs releases can be held more tightly. Under **Approvals → Make a key a release signing key**, choose its
+vault item and the one computer and agent that may ask for it (they must have asked for a key once, so that you have seen
+their fingerprint). Setting and removing this needs a passkey. From then on, for that item:
+
+- every use is approved: there is no **Always allow** and no standing rule;
+- only that computer and agent key can be approved for it;
+- an approval can be fetched once, within ten minutes, by `openpassword secret exec`. OpenPassword and its client never write it to a file; what the command that receives it
+  does with it is that command's responsibility;
+- asking again with another purpose is another request, so the purpose you read is the one you approved;
+- the client prints who approved, and the request's id, for the signer's record.
+
+Such an item cannot be used by an agent access, and only the owner can reveal or delete it in the console. These rules
+do not change who can read the item on the server itself. A release older than these rules ignores them: before going
+back to one, delete the item.
+
+### A release signer
+
+One approval per release, and the Ed25519 key never leaves OpenPassword. The item's value is exactly:
+
+```json
+{ "schema": "openpassword.release-signing/1",
+  "ed25519_key": "<PKCS#8 PEM>",
+  "deliver": { "apple_p12": "<base64>", "apple_p12_password": "...", "notary_key": "...",
+               "notary_key_id": "...", "notary_issuer": "..." } }
+```
+
+Set its signing rules with **Release signer** ticked; a value in any other layout, or one whose `deliver` members contain
+the key, is refused. Then the signer runs:
+
+```sh
+openpassword secret sign --agent release --secret "release signer" --purpose "0.6.0 client" \
+  --in openpassword-cli.cjs --signature openpassword-cli.sig -- ./sign-and-notarize.sh
+```
+
+The file's SHA-256 is added to the purpose you approve, and OpenPassword signs only the file that has it. The one use
+writes the signature and gives the command `APPLE_P12`, `APPLE_P12_PASSWORD`, `NOTARY_KEY`, `NOTARY_KEY_ID` and
+`NOTARY_ISSUER` in its environment; what the command does with them is its responsibility. The file is signed before the
+command runs, so nothing the command changes is covered. A value in this layout is never sent whole and no agent access
+can use it, even before its rules are set. The owner can still reveal it in the console.
+
 ## The file
 
 Mode 0600, owned by the account that asked. It is refused under a git repository, through a symbolic link, in a

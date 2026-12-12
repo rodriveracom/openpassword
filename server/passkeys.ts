@@ -45,6 +45,8 @@ export const passkeyRequired: ReadonlySet<string> = new Set([
   // Approving a key request, or a standing rule for one, sends a stored value to a computer.
   '/admin/secret-access/:id/approve',
   '/admin/secret-rules',
+  // The rules that hold a signing key tightly: removing them would loosen it (the route serves PUT and DELETE).
+  '/admin/secret-items/:id/rules',
 ])
 // Approval for a page that posts a plain form: the challenge goes out with the page and the assertion comes back in it.
 export type StepUp = {
