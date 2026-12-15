@@ -131,6 +131,7 @@ try {
       const updateButton = p.getByRole('button', { name: 'Update OpenPassword' })
       assert.equal(await updateButton.isDisabled(), true)
       await updateButton.evaluate((button: HTMLButtonElement) => button.click())
+      await p.waitForTimeout(500)
       assert.deepEqual(upgradeRequests, [])
       if (process.argv.includes('--settings-only')) {
         const member = await p.request.post(origin + '/api/admin/members', {
@@ -144,6 +145,7 @@ try {
         await p.getByRole('heading', { name: 'Workspace settings' }).waitFor()
         assert.equal(await p.getByRole('heading', { name: 'Software updates' }).count(), 0)
         assert.equal(await p.getByRole('button', { name: 'Update OpenPassword' }).count(), 0)
+        await p.waitForTimeout(500)
         assert.deepEqual(upgradeRequests, [])
         return
       }
@@ -353,6 +355,7 @@ try {
       await p.getByRole('heading', { name: 'Workspace settings' }).waitFor()
       assert.equal(await p.getByRole('heading', { name: 'Software updates' }).count(), 0)
       assert.equal(await p.getByRole('button', { name: 'Update OpenPassword' }).count(), 0)
+      await p.waitForTimeout(500)
       assert.deepEqual(upgradeRequests, [])
       await p.goto(origin + '/private-vault')
       await p.getByRole('button', { name: 'Create my private vault' }).click()
