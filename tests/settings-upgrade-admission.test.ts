@@ -43,7 +43,7 @@ test('upgrade admission requires an owner session, same origin, and a single-use
     assert.equal((await get(memberCookie)).statusCode, 403)
     const denied = await api.inject({ method: 'POST', url: '/admin/upgrade', payload: { challenge: next, confirm: true }, headers: { cookie: memberCookie, origin } })
     assert.equal(denied.statusCode, 403)
-    assert.equal(denied.json().detail, 'Owner required')
+    assert.equal(denied.json().detail, role === 'editor' ? 'Owner required' : 'Workspace editor required')
   }
   const valid = (await get(cookie)).json().challenge as string
   const wrong = (valid[0] === '0' ? '1' : '0') + valid.slice(1)
