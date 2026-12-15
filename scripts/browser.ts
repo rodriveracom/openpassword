@@ -25,6 +25,8 @@ import { hostCommands } from '../app/host-commands.ts'
 import { createServer } from 'node:net'
 import { once } from 'node:events'
 const demo = process.argv.includes('--company')
+const settingsOnly = process.argv.includes('--settings-only')
+if (demo && settingsOnly) throw Error('Choose one browser mode')
 const dir = mkdtempSync(join(tmpdir(), 'openpassword-browser-'))
 const probe = createServer()
 probe.listen(0, '127.0.0.1')
@@ -133,20 +135,24 @@ try {
       await updateButton.evaluate((button: HTMLButtonElement) => button.click())
       await p.waitForTimeout(500)
       assert.deepEqual(upgradeRequests, [])
-      if (process.argv.includes('--settings-only')) {
-        const member = await p.request.post(origin + '/api/admin/members', {
-          data: { label: 'Settings viewer', role: 'viewer' },
-        })
-        assert.equal(member.status(), 200)
-        assert.equal((await p.request.post(origin + '/api/admin/login', {
-          data: { token: (await member.json()).token },
-        })).status(), 200)
-        await p.goto(origin + '/workspace')
-        await p.getByRole('heading', { name: 'Workspace settings' }).waitFor()
-        assert.equal(await p.getByRole('heading', { name: 'Software updates' }).count(), 0)
-        assert.equal(await p.getByRole('button', { name: 'Update OpenPassword' }).count(), 0)
-        await p.waitForTimeout(500)
-        assert.deepEqual(upgradeRequests, [])
+      if (settingsOnly) {
+        const ownerCookies = await p.context().cookies()
+        for (const role of ['editor', 'viewer']) {
+          await p.context().addCookies(ownerCookies)
+          const member = await p.request.post(origin + '/api/admin/members', {
+            data: { label: 'Settings ' + role, role },
+          })
+          assert.equal(member.status(), 200)
+          assert.equal((await p.request.post(origin + '/api/admin/login', {
+            data: { token: (await member.json()).token },
+          })).status(), 200)
+          await p.goto(origin + '/workspace')
+          await p.getByRole('heading', { name: 'Workspace settings' }).waitFor()
+          assert.equal(await p.getByRole('heading', { name: 'Software updates' }).count(), 0)
+          assert.equal(await p.getByRole('button', { name: 'Update OpenPassword' }).count(), 0)
+          await p.waitForTimeout(500)
+          assert.deepEqual(upgradeRequests, [])
+        }
         return
       }
       await checkWorkspace(p)
