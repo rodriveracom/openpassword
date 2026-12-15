@@ -18,6 +18,10 @@ test('manifest signature verifies the bounded exact domain-prefixed bytes', () =
   assert.equal(check(raw, sign(null, createHash('sha256').update(message).digest(), privateKey)), false)
   assert.equal(check(raw, signature.subarray(0, 63)), false)
   assert.equal(check(raw, signature, generateKeyPairSync('ed25519').publicKey), false)
-  assert.equal(check(Buffer.alloc(0)), false)
-  assert.equal(check(Buffer.alloc(65537)), false)
+  for (const [length, accepted] of [[0, false], [65536, true], [65537, false]] as const) {
+    const bytes = Buffer.alloc(length, 0x61)
+    const sig = sign(null, Buffer.concat([prefix, bytes]), privateKey)
+    assert.equal(check(bytes, sig), accepted)
+  }
+  assert.equal(check(raw, signature, privateKey), false)
 })
