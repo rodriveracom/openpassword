@@ -19,6 +19,8 @@ const excluded: ReadonlySet<string> = new Set([
   '/admin/logout',
   '/admin/switch',
   '/admin/items/:id/reveal',
+  '/admin/upgrade/challenge',
+  '/admin/upgrade',
 ])
 
 // Closed set. Callers and contract cases compare the code, never the text.

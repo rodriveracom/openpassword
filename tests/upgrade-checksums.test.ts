@@ -20,6 +20,9 @@ test('signed raw checksums bind the complete expected set to exact artifact byte
     `${sha256} release.tar.gz\n`, `${sha256}  other.tar.gz\n`]) assert.equal(check(bad), false)
   assert.equal(check(valid, [{ ...expected[0], size: bytes.length + 1 }]), false)
   assert.equal(check(valid, expected, new Map([['release.tar.gz', Buffer.from('changed')]])), false)
+  const altered = Buffer.from(bytes)
+  altered[0] ^= 1
+  assert.equal(check(valid, expected, new Map([['release.tar.gz', altered]])), false)
   assert.equal(check(valid, [...expected, expected[0]]), false)
   const pair = `${sha256}  Release.tar.gz\n${sha256}  release.tar.gz\n`
   assert.equal(check(pair, [{ name: 'Release.tar.gz', sha256, size: bytes.length }, expected[0]],

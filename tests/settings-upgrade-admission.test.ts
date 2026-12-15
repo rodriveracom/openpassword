@@ -49,6 +49,16 @@ test('upgrade admission requires an owner session, same origin, and a single-use
   const wrong = (valid[0] === '0' ? '1' : '0') + valid.slice(1)
   assert.equal((await post({ challenge: wrong, confirm: true })).statusCode, 403)
   assert.equal((await post({ challenge: valid, confirm: true })).statusCode, 403)
+  const keyedHeaders = { cookie, origin, 'idempotency-key': 'upgrade-test-key-123' }
+  const issue = () => api.inject({ method: 'POST', url: '/admin/upgrade/challenge', payload: {}, headers: keyedHeaders })
+  const first = await issue()
+  const second = await issue()
+  assert.equal(first.statusCode, 200)
+  assert.equal(second.statusCode, 200)
+  assert.notEqual(first.json().challenge, second.json().challenge)
+  const keyedPost = () => api.inject({ method: 'POST', url: '/admin/upgrade', payload: { challenge: second.json().challenge, confirm: true }, headers: keyedHeaders })
+  assert.equal((await keyedPost()).statusCode, 503)
+  assert.equal((await keyedPost()).statusCode, 403)
   const expires = (await get(cookie)).json().challenge
   const start = Date.now()
   t.mock.method(Date, 'now', () => start + 300001)
