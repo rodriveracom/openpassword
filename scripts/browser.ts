@@ -121,8 +121,17 @@ try {
       })
       assert.equal(pair.status(), 200)
       assert.equal((await pair.json()).verification_url, origin + '/device')
+      const upgradeRequests: string[] = []
+      p.on('request', (r) => {
+        if (new URL(r.url()).pathname.startsWith('/api/admin/upgrade')) upgradeRequests.push(r.url())
+      })
       await p.getByRole('link', { name: 'Workspace', exact: true }).click()
       await p.getByRole('heading', { name: 'Sign-in options' }).waitFor()
+      await p.getByRole('heading', { name: 'Software updates' }).waitFor()
+      const updateButton = p.getByRole('button', { name: 'Update OpenPassword' })
+      assert.equal(await updateButton.isDisabled(), true)
+      await updateButton.evaluate((button: HTMLButtonElement) => button.click())
+      assert.deepEqual(upgradeRequests, [])
       await checkWorkspace(p)
       await p.getByText('Google · Not set up').click()
       assert.equal(
@@ -325,6 +334,11 @@ try {
         data: { token: (await member.json()).token },
       })
       const memberCookies = await p.context().cookies()
+      await p.goto(origin + '/workspace')
+      await p.getByRole('heading', { name: 'Workspace settings' }).waitFor()
+      assert.equal(await p.getByRole('heading', { name: 'Software updates' }).count(), 0)
+      assert.equal(await p.getByRole('button', { name: 'Update OpenPassword' }).count(), 0)
+      assert.deepEqual(upgradeRequests, [])
       await p.goto(origin + '/private-vault')
       await p.getByRole('button', { name: 'Create my private vault' }).click()
       const janeKey = await copyableAfter(p, 'Save this private vault key')
