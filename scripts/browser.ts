@@ -132,6 +132,21 @@ try {
       assert.equal(await updateButton.isDisabled(), true)
       await updateButton.evaluate((button: HTMLButtonElement) => button.click())
       assert.deepEqual(upgradeRequests, [])
+      if (process.argv.includes('--settings-only')) {
+        const member = await p.request.post(origin + '/api/admin/members', {
+          data: { label: 'Settings viewer', role: 'viewer' },
+        })
+        assert.equal(member.status(), 200)
+        assert.equal((await p.request.post(origin + '/api/admin/login', {
+          data: { token: (await member.json()).token },
+        })).status(), 200)
+        await p.goto(origin + '/workspace')
+        await p.getByRole('heading', { name: 'Workspace settings' }).waitFor()
+        assert.equal(await p.getByRole('heading', { name: 'Software updates' }).count(), 0)
+        assert.equal(await p.getByRole('button', { name: 'Update OpenPassword' }).count(), 0)
+        assert.deepEqual(upgradeRequests, [])
+        return
+      }
       await checkWorkspace(p)
       await p.getByText('Google · Not set up').click()
       assert.equal(
