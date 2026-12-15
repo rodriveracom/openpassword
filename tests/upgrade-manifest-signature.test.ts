@@ -1,0 +1,23 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { createHash, generateKeyPairSync, sign } from 'node:crypto'
+import { verifyUpgradeManifestSignature } from '../server/upgrade-manifest-signature.ts'
+
+test('manifest signature verifies the bounded exact domain-prefixed bytes', () => {
+  const { privateKey, publicKey } = generateKeyPairSync('ed25519')
+  const raw = Buffer.from('{"version":"1.2.3"}\n')
+  const prefix = Buffer.from('zeo.release-manifest/v1\0')
+  const message = Buffer.concat([prefix, raw])
+  const signature = sign(null, message, privateKey)
+  const check = (bytes: Uint8Array, sig = signature, key = publicKey) =>
+    verifyUpgradeManifestSignature(bytes, sig, key)
+  assert.equal(check(raw), true)
+  assert.equal(check(Buffer.from('{"version":"1.2.4"}\n')), false)
+  assert.equal(check(raw, sign(null, raw, privateKey)), false)
+  assert.equal(check(raw, sign(null, Buffer.concat([prefix, message]), privateKey)), false)
+  assert.equal(check(raw, sign(null, createHash('sha256').update(message).digest(), privateKey)), false)
+  assert.equal(check(raw, signature.subarray(0, 63)), false)
+  assert.equal(check(raw, signature, generateKeyPairSync('ed25519').publicKey), false)
+  assert.equal(check(Buffer.alloc(0)), false)
+  assert.equal(check(Buffer.alloc(65537)), false)
+})
