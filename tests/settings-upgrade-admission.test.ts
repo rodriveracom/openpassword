@@ -21,6 +21,8 @@ test('upgrade admission requires an owner session, same origin, and a single-use
   const challenge = (await get(cookie)).json().challenge
   assert.equal((await post({ challenge, confirm: true }, { origin: 'https://other.example' })).statusCode, 403)
   assert.equal((await post({ challenge, confirm: true, command: 'anything' })).statusCode, 422)
+  assert.equal((await post({ challenge, confirm: false })).statusCode, 422)
+  assert.equal((await post({ challenge: 'invalid', confirm: true })).statusCode, 422)
   assert.equal((await post({ challenge, confirm: true })).statusCode, 503)
   assert.equal((await post({ challenge, confirm: true })).statusCode, 403)
   const next = (await get(cookie)).json().challenge
@@ -41,8 +43,12 @@ test('upgrade admission requires an owner session, same origin, and a single-use
     assert.equal((await get(memberCookie)).statusCode, 403)
     const denied = await api.inject({ method: 'POST', url: '/admin/upgrade', payload: { challenge: next, confirm: true }, headers: { cookie: memberCookie, origin } })
     assert.equal(denied.statusCode, 403)
-    if (role === 'editor') assert.equal(denied.json().detail, 'Owner required')
+    assert.equal(denied.json().detail, 'Owner required')
   }
+  const valid = (await get(cookie)).json().challenge as string
+  const wrong = (valid[0] === '0' ? '1' : '0') + valid.slice(1)
+  assert.equal((await post({ challenge: wrong, confirm: true })).statusCode, 403)
+  assert.equal((await post({ challenge: valid, confirm: true })).statusCode, 403)
   const expires = (await get(cookie)).json().challenge
   const start = Date.now()
   t.mock.method(Date, 'now', () => start + 300001)
