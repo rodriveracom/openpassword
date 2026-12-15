@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createHash, createPublicKey, generateKeyPairSync, sign } from 'node:crypto'
+import { createHash, createPublicKey, generateKeyPairSync, sign, verify } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { verifyUpgradeManifestSignature } from '../server/upgrade-manifest-signature.ts'
 
@@ -25,7 +25,14 @@ test('manifest signature verifies the bounded exact domain-prefixed bytes', () =
     assert.equal(check(bytes, sig), accepted)
   }
   assert.equal(check(raw, signature, privateKey), false)
-  assert.equal(check(raw, signature, generateKeyPairSync('ec', { namedCurve: 'prime256v1' }).publicKey), false)
+  const ec = generateKeyPairSync('ec', { namedCurve: 'secp224r1' })
+  let ecSignature = Buffer.alloc(0)
+  for (let attempt = 0; attempt < 1024 && ecSignature.length !== 64; attempt++) {
+    ecSignature = sign('sha256', message, ec.privateKey)
+  }
+  assert.equal(ecSignature.length, 64, 'could not generate a 64-byte DER EC signature')
+  assert.equal(verify(null, message, ec.publicKey, ecSignature), true)
+  assert.equal(check(raw, ecSignature, ec.publicKey), false)
 })
 
 test('accepts the independent Nonlinear manifest vector and rejects changed bytes', () => {
