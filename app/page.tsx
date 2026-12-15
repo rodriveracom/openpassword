@@ -1423,6 +1423,13 @@ export default function Page() {
                       />
                     )}
                     {w.role === 'owner' && <Authentication request={request} />}
+                    {w.role === 'owner' && (
+                      <section className="authentication">
+                        <h2>Software updates</h2>
+                        <p>Updates from Settings are currently unavailable.</p>
+                        <button type="button" disabled>Update OpenPassword</button>
+                      </section>
+                    )}
                     <section className="authentication">
                       <h2>Safety</h2>
                       <article>
