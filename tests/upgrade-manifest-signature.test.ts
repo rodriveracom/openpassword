@@ -24,4 +24,5 @@ test('manifest signature verifies the bounded exact domain-prefixed bytes', () =
     assert.equal(check(bytes, sig), accepted)
   }
   assert.equal(check(raw, signature, privateKey), false)
+  assert.equal(check(raw, signature, generateKeyPairSync('ec', { namedCurve: 'prime256v1' }).publicKey), false)
 })
