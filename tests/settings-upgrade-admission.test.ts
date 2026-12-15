@@ -13,7 +13,7 @@ test('upgrade admission requires an owner session, same origin, and a single-use
   const login = await api.inject({ method: 'POST', url: '/admin/login', payload: { token: readFileSync(join(dir, 'operator.token'), 'utf8') } })
   const cookie = String(login.headers['set-cookie']).split(';')[0]
   const get = (c: string) => api.inject({ method: 'POST', url: '/admin/upgrade/challenge', payload: {}, headers: { cookie: c, origin } })
-  const post = (payload: unknown, headers: Record<string, string> = {}) => api.inject({ method: 'POST', url: '/admin/upgrade', payload, headers: { cookie, origin, ...headers } })
+  const post = (payload: Record<string, unknown>, headers: Record<string, string> = {}) => api.inject({ method: 'POST', url: '/admin/upgrade', payload, headers: { cookie, origin, ...headers } })
   assert.equal((await get('')).statusCode, 401)
   assert.equal((await api.inject({ method: 'POST', url: '/admin/upgrade/challenge', payload: {}, headers: { cookie } })).statusCode, 403)
   assert.equal((await api.inject({ method: 'POST', url: '/admin/upgrade/challenge', payload: {}, headers: { cookie, origin: 'https://other.example' } })).statusCode, 403)
