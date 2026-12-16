@@ -12,7 +12,7 @@
     "packages": "npm run build -w @openpassword/client -w @openpassword/connectors -w @openpassword/schemas -w @openpassword/cli",
     "prebuild": "node --experimental-strip-types scripts/source.ts && node scripts/client.ts",
     "demo:company": "node --import tsx scripts/browser.ts --company",
-    "test:browser": "node --import tsx scripts/browser.ts",
+    "test:browser": "node --import tsx scripts/browser-entry.mjs",
     "predev": "node --experimental-strip-types scripts/source.ts && node scripts/client.ts",
     "test:reference": "node --import tsx scripts/reference-tests.ts"
   },
