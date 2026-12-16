@@ -27,6 +27,7 @@ import { once } from 'node:events'
 const demo = process.argv.includes('--company')
 const settingsOnly = process.argv.includes('--settings-only')
 if (demo && settingsOnly) throw Error('Choose one browser mode')
+if (settingsOnly) throw Error('Settings browser mode is held pending isolation qualification')
 const dir = mkdtempSync(join(tmpdir(), 'openpassword-browser-'))
 const probe = createServer()
 probe.listen(0, '127.0.0.1')
