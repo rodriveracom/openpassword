@@ -2,11 +2,14 @@
 
 ## Unreleased
 
+## 0.5.15 · 2026-12-26
+
 - **Activity is the front page.** Opening the console lands on **Activity**, with everything that waits for you at the top and decided there, as on Approvals. **Overview** is still in the sidebar, at `/overview`.
 - **The theme picker works after an upgrade.** A browser could keep the script of the release before, and Light, Dark and System then changed nothing. The script's address now carries the version.
 - **Hand access on in one click.** After you allow an agent, **Copy** takes one line per agent: who, on which computer, the service, the access, and the item reference. **Copy access summary** in each row's menu does the same. The line holds no secret.
 - **Upgrades read a signed manifest, not the release notes.** Each release now carries `MANIFEST.json`, signed with the release key, and Settings offers an upgrade only from it. A missing or edited line in the notes can no longer hide the Upgrade button. If this server has no release key and no unsigned opt-in, Settings now says so instead of offering an upgrade that would be refused.
 - **Tool calls wait on Approvals.** A connected service's call that needs your yes was shown only on that service's page. It is now in **Approvals**, on the badge and on Overview, and also still on the service's page. After you decide, the page says what was decided and that an approved call runs when the agent asks again.
+- **The CLI keeps a refreshed sign-in.** A refresh that succeeded could be undone when the revoke after it failed, which brought back the retired token. The new pair is now kept.
 
 ## 0.5.14 · 2026-12-26
 
