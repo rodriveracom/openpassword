@@ -283,6 +283,9 @@ export type Limits = {
   // address (default: OPENPASSWORD_SECRET_CALL_PRIVATE_HOSTS).
   lookup?: Lookup
   secretCallPrivateHosts?: string
+  // Whether key requests may name a category of item or a use (OPENPASSWORD_TYPED_REQUESTS=1). Off until the
+  // console shows both and a rollback cannot drop them.
+  typedRequests?: boolean
   connectorReadClock?: () => number
   // The clock whose UTC day a WhatsApp send cap counts (a test moves it across midnight).
   sendClock?: () => number
@@ -2746,6 +2749,8 @@ function createService(
     tx,
     open,
     paused: (tenant) => !!get('SELECT paused FROM stops WHERE tenant=?', tenant)?.paused,
+    category: (item) => itemDocs.category(item),
+    typed: limits.typedRequests ?? process.env.OPENPASSWORD_TYPED_REQUESTS === '1',
   })
   const notifications = activityFeed(api, db, {
     owner: (r) => {

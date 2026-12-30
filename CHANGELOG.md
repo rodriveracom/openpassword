@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Typed key requests, switched off for now.** A request may name the categories of item it wants and whether the key is received or signs; the broker checks them at approval and again at use. A broker takes them only with `OPENPASSWORD_TYPED_REQUESTS=1`: the command line sends a category with `--category`, the console cannot show it yet, and an older release would not enforce them after a rollback.
+
 - **The owner can change an item’s category** through the item’s API (`category` on `POST /admin/items/:id`), and the approvals listing now names each item’s category. A release signing key keeps its category. There is no console control for this yet.
 
 ## 0.5.19 · 2026-12-30

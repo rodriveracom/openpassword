@@ -52,6 +52,10 @@ and beside `--secret`. **Approvals** says that the username is sent with the pas
 can be chosen. **Always allow** on a login request covers later login requests; a rule made for a key alone never sends a
 username. A release signing key cannot be asked for this way. A server older than this refuses the request.
 
+`--category KIND` (for `secret exec`, `file` and `sign`, repeatable) says which kinds of item may answer, such as
+`api_credentials`. It applies to every name in the run. A broker takes it only with `OPENPASSWORD_TYPED_REQUESTS=1`
+(off by default); otherwise the command stops and is never asked again without it.
+
 ## Approve
 
 The request appears under **Approvals** without a reload, with the computer, the agent, its key fingerprint and its

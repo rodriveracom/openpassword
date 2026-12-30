@@ -23,6 +23,8 @@ import { z } from 'zod'
 import { Refusal } from './refusal.ts'
 import { digest } from './store.ts'
 import { holdsSigningKey, releaseSigner } from './release-signing.ts'
+import type { Category } from './item-fields.ts'
+import { categoryList, ineligible, requestUse, shapeOf, typeOf, type RequestType } from './request-types.ts'
 
 // A request may be for a login: the item's username is then sent beside its value. The owner is told so and confirms it,
 // only a rule made for a login approves one without asking, and a release signing key is never one. What marks them is
@@ -75,6 +77,8 @@ export type SecretAccessView = {
   released: string | null
   // Whether the item's username is sent with its value.
   login: boolean
+  // What kind of item was asked for and how it will be used; null for a request that says neither.
+  type: RequestType | null
 }
 export type ReleaseRuleView = {
   agent: string
@@ -110,6 +114,10 @@ export function secretAccess(
     open: (envelope: string, id: string) => unknown
     // The workspace's emergency stop: while it is on, no key leaves.
     paused: (tenant: string) => boolean
+    // The category stored for an item; signing rules and signing documents outrank it.
+    category: (item: string) => Category
+    // Whether new typed requests are taken. Ones already stored are enforced either way.
+    typed: boolean
   },
 ) {
   db.exec(`CREATE TABLE IF NOT EXISTS secret_access(id TEXT PRIMARY KEY,tenant TEXT NOT NULL,host TEXT NOT NULL,agent TEXT NOT NULL,key TEXT NOT NULL,name TEXT NOT NULL,purpose TEXT NOT NULL,hours INTEGER NOT NULL,state TEXT NOT NULL,item TEXT,rule TEXT,created INTEGER NOT NULL,decided INTEGER,expires INTEGER,delivered INTEGER,released TEXT);
@@ -123,6 +131,10 @@ export function secretAccess(
     CREATE TABLE IF NOT EXISTS secret_rule_logins(rule TEXT PRIMARY KEY);
     CREATE TRIGGER IF NOT EXISTS login_rule_deleted AFTER DELETE ON secret_rules BEGIN DELETE FROM secret_rule_logins WHERE rule=OLD.id; END;
     CREATE TRIGGER IF NOT EXISTS login_rule_replaced AFTER UPDATE OF id ON secret_rules BEGIN DELETE FROM secret_rule_logins WHERE rule=OLD.id; END;
+    CREATE TABLE IF NOT EXISTS secret_types(access TEXT PRIMARY KEY,shape TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS secret_rule_types(rule TEXT PRIMARY KEY,shape TEXT NOT NULL);
+    CREATE TRIGGER IF NOT EXISTS typed_rule_deleted AFTER DELETE ON secret_rules BEGIN DELETE FROM secret_rule_types WHERE rule=OLD.id; END;
+    CREATE TRIGGER IF NOT EXISTS typed_rule_replaced AFTER UPDATE OF id ON secret_rules BEGIN DELETE FROM secret_rule_types WHERE rule=OLD.id; END;
     CREATE TRIGGER IF NOT EXISTS release_signer_ruleless AFTER DELETE ON item_release_rules BEGIN DELETE FROM release_signers WHERE item=OLD.item; END;
     CREATE TABLE IF NOT EXISTS secret_approvers(access TEXT PRIMARY KEY,approver TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS release_uses(access TEXT PRIMARY KEY,action TEXT NOT NULL,sha256 TEXT,approver TEXT NOT NULL,approved INTEGER NOT NULL,used INTEGER NOT NULL);
@@ -147,6 +159,20 @@ export function secretAccess(
   const signs = (item: unknown) => !!db.prepare('SELECT 1 FROM release_signers WHERE item=?').get(String(item))
   const isLogin = (access: unknown) => !!db.prepare('SELECT 1 FROM secret_logins WHERE access=?').get(String(access))
   const loginRule = (rule: unknown) => !!db.prepare('SELECT 1 FROM secret_rule_logins WHERE rule=?').get(String(rule))
+  const shapeFor = (access: unknown) =>
+    String(db.prepare('SELECT shape FROM secret_types WHERE access=?').get(String(access))?.shape ?? '')
+  const ruleShape = (rule: unknown) =>
+    String(db.prepare('SELECT shape FROM secret_rule_types WHERE rule=?').get(String(rule))?.shape ?? '')
+  // Why this item cannot answer a request of this shape, read from the item as it is now.
+  function refusedItem(shape: string, item: Row): string | null {
+    if (!shape) return null
+    const value = broker.open(String(item.envelope), String(item.id))
+    const signingKey = !!releaseRules(item.id) || (typeof value === 'string' && holdsSigningKey(value))
+    return ineligible(shape, {
+      category: signingKey ? 'release_signing_key' : broker.category(String(item.id)),
+      signer: signs(item.id),
+    })
+  }
   const boundTo = (rules: Row, row: Row) => rules.host === row.host && rules.key === row.key
   const approvedBy = (access: unknown) =>
     String(db.prepare('SELECT approver FROM secret_approvers WHERE access=?').get(String(access))?.approver ?? '')
@@ -188,6 +214,7 @@ export function secretAccess(
       delivered_at: iso(row.delivered),
       released: row.released ? String(row.released) : null,
       login: isLogin(row.id),
+      type: typeOf(shapeFor(row.id)),
     }
   }
   function ruleView(row: Row): SecretRuleView {
@@ -260,6 +287,8 @@ export function secretAccess(
     state: stateOf(row),
     expires_at: iso(row.expires),
     approve_url: broker.origin + '/approvals',
+    // Echoed for a typed request, so a client knows the type was taken and not passed over.
+    ...(shapeFor(row.id) ? { type: typeOf(shapeFor(row.id)) } : {}),
     ...(stateOf(row) === 'approved' && releaseRules(row.item) ? { approved_by: approvedBy(row.id) } : {}),
   })
 
@@ -272,34 +301,39 @@ export function secretAccess(
         purpose: z.string().trim().min(1).max(200),
         hours,
         login: z.literal(true).optional(),
+        categories: categoryList.optional(),
+        use: requestUse.optional(),
       })
       .strict()
       .parse(r.body)
     const host = caller(r, b.key),
       tenant = String(host.tenant),
-      hostId = String(host.id)
+      hostId = String(host.id),
+      shape = shapeOf(b.categories, b.use)
+    if (shape && !broker.typed) fail(501, 'This broker does not take typed key requests yet')
     return tx(() => {
       // The same agent asking for the same name again is the same request while it waits or its access is live. A
       // purpose that names a file matches only itself.
       // Chosen in the database: spent and lapsed requests stay there for good, and are not read to be passed over.
-      // A request for a login and one for the value alone are never the same request.
+      // A request for a login and one for the value alone are never the same request, and nor are two shapes.
       const sameAsk =
         'SELECT * FROM secret_access WHERE host=? AND key=? AND agent=? AND name=? AND ' +
         (b.login ? '' : 'NOT ') +
-        'EXISTS(SELECT 1 FROM secret_logins l WHERE l.access=secret_access.id)'
+        'EXISTS(SELECT 1 FROM secret_logins l WHERE l.access=secret_access.id) ' +
+        "AND COALESCE((SELECT t.shape FROM secret_types t WHERE t.access=secret_access.id),'')=?"
       const earlier = namesFile(b.purpose)
         ? db
             .prepare(
               sameAsk +
                 " AND purpose=? AND ((state='waiting' AND created>?) OR (state='approved' AND expires>?)) ORDER BY created DESC",
             )
-            .all(hostId, b.key, b.agent, b.name, b.purpose, Date.now() - secretAccessLimits.waitingMs, Date.now())
+            .all(hostId, b.key, b.agent, b.name, shape, b.purpose, Date.now() - secretAccessLimits.waitingMs, Date.now())
             .find((row) => ['waiting', 'approved'].includes(stateOf(row)))
         : db
             .prepare(
               sameAsk + " AND state IN ('waiting','approved') AND NOT " + namesFileSql + ' ORDER BY created DESC LIMIT 1',
             )
-            .get(hostId, b.key, b.agent, b.name)
+            .get(hostId, b.key, b.agent, b.name, shape)
       // An approval of a signing key is for the purpose the owner read, so another purpose is another request.
       const superseded =
         earlier && stateOf(earlier) === 'approved' && releaseRules(earlier.item) && earlier.purpose !== b.purpose
@@ -323,8 +357,16 @@ export function secretAccess(
         .get(tenant, hostId, b.key, b.agent, b.name, Date.now())
       const ruled = rule ? itemOf(tenant, rule.item) : undefined
       // A rule for the value alone never sends a username.
+      // A rule answers only the shape it was made for, so one made before typed requests answers none of them.
       const standing =
-        rule && ruled && !releaseRules(rule.item) && (!b.login || (loginRule(rule.id) && ruled.username)) ? rule : undefined
+        rule &&
+        ruled &&
+        !releaseRules(rule.item) &&
+        (!b.login || (loginRule(rule.id) && ruled.username)) &&
+        ruleShape(rule.id) === shape &&
+        !refusedItem(shape, ruled)
+          ? rule
+          : undefined
       if (!standing) {
         const waiting = db
           .prepare("SELECT count(*) AS n FROM secret_access WHERE host=? AND state='waiting' AND created>?")
@@ -358,6 +400,7 @@ export function secretAccess(
         expires,
       )
       if (b.login) db.prepare('INSERT INTO secret_logins VALUES(?)').run(access)
+      if (shape) db.prepare('INSERT INTO secret_types VALUES(?,?)').run(access, shape)
       event(tenant, standing ? 'Key request approved by a standing rule' : 'Key requested', access)
       return answer(db.prepare('SELECT * FROM secret_access WHERE id=?').get(access)!)
     })
@@ -379,6 +422,10 @@ export function secretAccess(
       if (rules && !boundTo(rules, row)) fail(409, 'This key is bound to another computer or agent key')
       if (rules && b.delivery === 'file') fail(409, 'This key is for one command and is never written to a file')
       const item = itemOf(row.tenant, row.item)!
+      const shape = shapeFor(row.id)
+      if (typeOf(shape)?.use === 'sign') fail(409, 'This approval is for signing, so the key is not sent')
+      const refused = refusedItem(shape, item)
+      if (refused) fail(409, refused)
       const value = broker.open(String(item.envelope), String(item.id))
       if (typeof value !== 'string') fail(409, 'The key is not available')
       if (signs(row.item) || holdsSigningKey(value)) fail(409, 'This key signs inside OpenPassword and is never sent')
@@ -430,6 +477,10 @@ export function secretAccess(
       if (!String(row.purpose).split(/[^0-9a-f]+/).includes(sha256))
         fail(409, 'The approved purpose does not name the SHA-256 of this file')
       const item = itemOf(row.tenant, row.item)!
+      const shape = shapeFor(row.id)
+      if (typeOf(shape)?.use === 'receive') fail(409, 'This approval is to receive a key, so nothing is signed')
+      const refused = refusedItem(shape, item)
+      if (refused) fail(409, refused)
       const signer = releaseSigner(broker.open(String(item.envelope), String(item.id)))
       if (typeof signer === 'string') return fail(409, signer)
       const signature = sign(null, content, signer.key).toString('base64')
@@ -568,6 +619,7 @@ export function secretAccess(
     maxHours: number,
     until: number | null,
     login: boolean,
+    shape: string,
   ) {
     const rule = randomUUID()
     db.prepare(
@@ -585,6 +637,7 @@ export function secretAccess(
       Date.now(),
     )
     if (login) db.prepare('INSERT INTO secret_rule_logins VALUES(?)').run(rule)
+    if (shape) db.prepare('INSERT INTO secret_rule_types VALUES(?,?)').run(rule, shape)
     event(tenant, login ? 'Standing login rule added' : 'Standing key rule added', rule)
     return rule
   }
@@ -601,6 +654,8 @@ export function secretAccess(
           always: z.boolean().optional(),
           // Set by a page that told the owner the username goes too.
           shown_login: z.boolean().optional(),
+          // Set by a page that showed the owner what kind of item was asked for and how it will be used.
+          shown_type: z.object({ categories: categoryList.optional(), use: requestUse.optional() }).strict().optional(),
         })
         .strict()
         .parse(r.body)
@@ -613,6 +668,11 @@ export function secretAccess(
       const item = itemOf(s.tenant, b.item_id) ?? fail(404, 'Item unavailable')
       const rules = releaseRules(b.item_id)
       const login = isLogin(row.id)
+      const shape = shapeFor(row.id)
+      if (shape !== shapeOf(b.shown_type?.categories, b.shown_type?.use))
+        fail(409, 'This request names a kind of item or use. Reload the page to see it before approving')
+      const refused = refusedItem(shape, item)
+      if (refused) fail(409, refused)
       if (login && !b.shown_login)
         fail(409, 'This request also gets the item’s username. Reload the page to see it before approving')
       if (login && rules) fail(409, 'A release signing key is not sent as a login')
@@ -623,7 +683,7 @@ export function secretAccess(
       // A record of who approved: the owner's sign-in name where there is one.
       const name = db.prepare("SELECT username FROM profile_password WHERE id='owner'").get()?.username
       db.prepare('INSERT OR REPLACE INTO secret_approvers VALUES(?,?)').run(String(row.id), String(name ?? 'owner'))
-      const rule = b.always ? addRule(s.tenant, row, String(row.name), b.item_id, b.hours, null, login) : null
+      const rule = b.always ? addRule(s.tenant, row, String(row.name), b.item_id, b.hours, null, login, shape) : null
       db.prepare("UPDATE secret_access SET state='approved',item=?,hours=?,decided=?,expires=?,rule=? WHERE id=?").run(
         b.item_id,
         b.hours,
@@ -688,6 +748,9 @@ export function secretAccess(
       const item = itemOf(s.tenant, b.item_id) ?? fail(404, 'Item unavailable')
       if (b.login && !item.username) fail(409, 'This item has no username')
       if (releaseRules(b.item_id)) fail(409, 'This key asks every time: it cannot have a standing rule')
+      const shape = shapeFor(from.id)
+      const refused = refusedItem(shape, item)
+      if (refused) fail(409, refused)
       // A rule is one per computer, agent key and name, across all items. Writing over it would move the name to this item
       // and leave what the old rule approved outside its Remove.
       if (
@@ -705,6 +768,7 @@ export function secretAccess(
         b.hours,
         b.days ? Date.now() + b.days * 86400000 : null,
         !!b.login,
+        shape,
       )
       return ruleView(db.prepare('SELECT * FROM secret_rules WHERE id=?').get(rule)!)
     })

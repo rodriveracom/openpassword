@@ -35,10 +35,10 @@ import { personalPlace, stateDir } from '@openpassword/client/paths'
 import { reservedName, secretWaitExit } from './secret-exec.js'
 
 export const secretAccessUsage = [
-  'Usage: openpassword secret exec --agent AGENT (--secret VARIABLE=NAME | --login PREFIX=NAME) [...] --purpose TEXT [--hours N] [--wait SECONDS] -- COMMAND [ARGS...]',
-  '       openpassword secret file --agent AGENT (--secret VARIABLE=NAME | --login PREFIX=NAME) [...] --purpose TEXT [--hours N] [--wait SECONDS] --to PATH-UNDER-ZEO_ROOT',
+  'Usage: openpassword secret exec --agent AGENT (--secret VARIABLE=NAME | --login PREFIX=NAME) [...] --purpose TEXT [--category KIND] [...] [--hours N] [--wait SECONDS] -- COMMAND [ARGS...]',
+  '       openpassword secret file --agent AGENT (--secret VARIABLE=NAME | --login PREFIX=NAME) [...] --purpose TEXT [--category KIND] [...] [--hours N] [--wait SECONDS] --to PATH-UNDER-ZEO_ROOT',
   '       openpassword secret drop --agent AGENT [--to PATH-UNDER-ZEO_ROOT]',
-  '       openpassword secret sign --agent AGENT --secret NAME --purpose TEXT --in FILE --signature FILE [--receipt FILE] [--wait SECONDS] [-- COMMAND [ARGS...]]',
+  '       openpassword secret sign --agent AGENT --secret NAME --purpose TEXT --in FILE --signature FILE [--category KIND] [...] [--receipt FILE] [--wait SECONDS] [-- COMMAND [ARGS...]]',
   '       openpassword secret receipt --agent AGENT --request ID',
   '       openpassword secret keeper',
 ].join('\n')
@@ -84,6 +84,8 @@ type Options = {
   waitMs: number
   to?: string
   command: string[]
+  // The kinds of item that may answer, for every name in this run. None asks without a type.
+  categories?: string[]
 }
 
 export function parseSecretAccess(verb: 'exec' | 'file' | 'drop', args: string[], env: NodeJS.ProcessEnv): Options {
@@ -91,10 +93,15 @@ export function parseSecretAccess(verb: 'exec' | 'file' | 'drop', args: string[]
   const options = verb === 'exec' && split >= 0 ? args.slice(0, split) : args
   const command = verb === 'exec' && split >= 0 ? args.slice(split + 1) : []
   const wanted: Wanted[] = []
-  const single = new Map<string, string>()
+  const single = new Map<string, string>(),
+    categories: string[] = []
   for (let i = 0; i < options.length; i += 2) {
     const [flag, value] = [options[i], options[i + 1]]
     if (value === undefined) throw Error(secretAccessUsage)
+    if (flag === '--category' && verb !== 'drop') {
+      categories.push(value)
+      continue
+    }
     if (flag === '--secret' || flag === '--login') {
       const match = /^([A-Za-z_][A-Za-z0-9_]{0,127})=(.{1,100})$/s.exec(value)
       // A login's prefix is shorter, so that the two variables made from it are still names of this length.
@@ -128,7 +135,7 @@ export function parseSecretAccess(verb: 'exec' | 'file' | 'drop', args: string[]
     if (verb === 'exec' && (!command.length || to !== undefined)) throw Error(secretAccessUsage)
     if (verb === 'file' && to === undefined) throw Error(secretAccessUsage)
   } else if (wanted.length || purpose) throw Error(secretAccessUsage)
-  return { agent, wanted, purpose, hours, waitMs: wait * 1000, to, command }
+  return { agent, wanted, purpose, hours, waitMs: wait * 1000, to, command, ...(categories.length ? { categories } : {}) }
 }
 
 // ---- Where the file may be ----
@@ -314,7 +321,7 @@ function agentClient(origin: string, agent: Agent) {
     return { ...headers, 'OpenPassword-Agent': sign(null, Buffer.from(message), key).toString('base64url') }
   })
 }
-type Answer = { id: string; state: string; expires_at: string | null; approve_url: string }
+type Answer = { id: string; state: string; expires_at: string | null; approve_url: string; type?: object }
 
 // ---- Asking the broker ----
 
@@ -451,17 +458,26 @@ async function approved(
   o: Options,
   deps: SecretAccessDeps,
   asked?: (ids: string[]) => Promise<void>,
+  use: 'receive' | 'sign' = 'receive',
 ) {
   const answers: (Wanted & { id: string; state: string; url: string })[] = []
   for (const { variable, name, login } of o.wanted) {
+    const typed = o.categories ? { categories: o.categories, use } : undefined
+    // A typed request is never asked again without its type: a broker that cannot take it ends the run.
     const a = await client.request<Answer>('/v1/secrets/requests', {
+      ...typed,
       agent: o.agent,
       key: agent.public,
       name,
       purpose: o.purpose,
       hours: o.hours,
       ...(login ? { login } : {}),
+    }).catch((error: Error & { status?: number }) => {
+      if (typed && (error.status === 501 || error.status === 422))
+        throw Error('The broker did not take --category: it may be older, have typed requests off, or not know that kind. ' + error.message)
+      throw error
     })
+    if (typed && !a.type) throw Error('The broker did not confirm --category, so nothing is run. Upgrade the broker')
     answers.push({ variable, name, login, id: a.id, state: a.state, url: a.approve_url })
   }
   await asked?.(answers.map((a) => a.id))
@@ -625,9 +641,14 @@ export function parseSecretSign(args: string[], env: NodeJS.ProcessEnv) {
   const split = args.indexOf('--')
   const options = split < 0 ? args : args.slice(0, split),
     command = split < 0 ? [] : args.slice(split + 1)
-  const single = new Map<string, string>()
+  const single = new Map<string, string>(),
+    categories: string[] = []
   for (let i = 0; i < options.length; i += 2) {
     const [flag, value] = [options[i], options[i + 1]]
+    if (flag === '--category' && value !== undefined) {
+      categories.push(value)
+      continue
+    }
     if (value === undefined || single.has(flag) || !['--agent', '--secret', '--purpose', '--in', '--signature', '--receipt', '--wait'].includes(flag))
       throw Error(secretAccessUsage)
     single.set(flag, value)
@@ -643,7 +664,7 @@ export function parseSecretSign(args: string[], env: NodeJS.ProcessEnv) {
   if (!name || name.length > 100 || !purpose || !input || !output || (split >= 0 && !command.length))
     throw Error(secretAccessUsage)
   if (!Number.isFinite(wait) || wait < 0 || wait > 3600) throw Error('--wait is a number of seconds from 0 to 3600')
-  return { agent, name, purpose, input, output, receipt, waitMs: wait * 1000, command }
+  return { agent, name, purpose, input, output, receipt, waitMs: wait * 1000, command, ...(categories.length ? { categories } : {}) }
 }
 
 async function toSignature(args: string[], deps: SecretAccessDeps) {
@@ -671,12 +692,13 @@ async function toSignature(args: string[], deps: SecretAccessDeps) {
   const [access] = await approved(
     client,
     agent,
-    { agent: o.agent, wanted: [{ variable: o.name, name: o.name }], purpose, hours: 1, waitMs: o.waitMs, command: [], to: undefined },
+    { agent: o.agent, wanted: [{ variable: o.name, name: o.name }], purpose, hours: 1, waitMs: o.waitMs, command: [], to: undefined, categories: o.categories },
     deps,
     // The request's id is on disk before the wait, so that a stopped or unanswered run can still ask what became of it.
     async ([id]) => {
       if (o.receipt !== undefined) publish(o.receipt, { schema: releaseReceiptSchema, id }, kept)
     },
+    'sign',
   )
   // Opened before the one use is spent, so a place that cannot be written to costs no approval.
   const file = openSync(o.output, 'wx', 0o644)

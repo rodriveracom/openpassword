@@ -26,6 +26,7 @@ import { service } from '../server/service.ts'
 import { authenticator } from './authenticator.ts'
 import { asksByName, envLine, keeper, keyFilePath, parseSecretAccess, secretAccessCommand, sweep, unreachableLimitMs, zeoRoot } from '../packages/cli/secret-access.ts'
 import type { SecretAccessDeps } from '../packages/cli/secret-access.ts'
+import { hostProof } from '@openpassword/client/host-proof'
 
 // Synthetic keys only.
 const key = 'example-openai-key-0123456789abcdefghij'
@@ -49,7 +50,7 @@ const freePort = () =>
     })
   })
 
-async function world(t: { after: (fn: () => Promise<void>) => void }) {
+async function world(t: { after: (fn: () => Promise<void>) => void }, typedRequests = false) {
   // Short: a socket path has a small limit.
   const base = realpathSync(mkdtempSync(join(tmpdir(), 'oa-')))
   const data = join(base, 'data'),
@@ -58,7 +59,7 @@ async function world(t: { after: (fn: () => Promise<void>) => void }) {
   mkdirSync(root, { mode: 0o755 })
   const port = await freePort(),
     origin = 'http://localhost:' + port
-  const api = service(data, origin)
+  const api = service(data, origin, fetch, false, false, { typedRequests })
   await api.listen({ host: '127.0.0.1', port })
   const made = authenticator('example-credential', origin)
   let passkey = false
@@ -1335,4 +1336,103 @@ test('the two variables of a login are checked like any other', () => {
   assert.equal(parse('--login', 'P'.repeat(119) + '=x').wanted.length, 1)
   assert.throws(() => parse('--login', 'P'.repeat(120) + '=x'), /PREFIX=NAME/)
   assert.equal(asksByName(['exec', '--login', 'SITE=x', '--', 'true']), true)
+})
+
+// An agent asking the broker directly, as a client that names a category or a use would.
+function typedAgent(w: Awaited<ReturnType<typeof world>>, agent = 'typed') {
+  const pair = generateKeyPairSync('ed25519'),
+    publicKey = String(pair.publicKey.export({ format: 'jwk' }).x)
+  const post = async (path: string, body: object) => {
+    process.env.OPENPASSWORD_HOST_SOCKET = w.first.socket
+    const text = JSON.stringify(body)
+    const proof = (await hostProof(w.origin, 'POST', path, '', text))['OpenPassword-Host']
+    const message = ['OpenPassword.agent.1', w.origin, 'POST', path, createHash('sha256').update(text).digest('hex'), proof]
+    return fetch(w.origin + path, {
+      method: 'POST',
+      body: text,
+      headers: {
+        'content-type': 'application/json',
+        'OpenPassword-Protocol-Version': '1',
+        'OpenPassword-Host': proof,
+        'OpenPassword-Agent': sign(null, Buffer.from(message.join('\n')), pair.privateKey).toString('base64url'),
+      },
+    })
+  }
+  const ask = async (extra: object = {}) => {
+    const res = await post('/v1/secrets/requests', { agent, key: publicKey, name: 'deploy', purpose: 'deploy the site', hours: 1, ...extra })
+    return { status: res.status, ...((await res.json()) as { id: string; state: string }) }
+  }
+  const issue = async (id: string) =>
+    (await post('/v1/secrets/requests/' + id + '/issue', { delivery: 'command' })).status
+  return { ask, issue }
+}
+
+test('a broker that does not take typed requests refuses one rather than dropping its type', async (t) => {
+  const w = await world(t),
+    a = typedAgent(w)
+  assert.equal((await a.ask({ categories: ['api_credentials'] })).status, 501)
+  assert.equal((await a.ask({ use: 'receive' })).status, 501)
+  assert.equal((await w.waiting()).length, 0)
+})
+
+test('a typed request is answered only by an item of its category, shown to the owner, and checked again at use', async (t) => {
+  const w = await world(t, true),
+    a = typedAgent(w)
+  w.addPasskey()
+  const version = async (id: string) => (await w.send('GET', '/admin/items/' + id)).json().version as number
+  const categorize = async (id: string, category: string) =>
+    assert.equal((await w.send('POST', '/admin/items/' + id, { category, expected_version: await version(id) })).statusCode, 200)
+
+  assert.equal((await a.ask({ categories: [] })).status, 422)
+  assert.equal((await a.ask({ categories: ['nonsense'] })).status, 422)
+
+  // However the list is written it is one request; without it, another.
+  const typed = await a.ask({ categories: ['ssh_key', 'api_credentials', 'ssh_key'] })
+  assert.equal(typed.state, 'waiting')
+  assert.equal((await a.ask({ categories: ['api_credentials', 'ssh_key'] })).id, typed.id)
+  const plain = await a.ask()
+  assert.notEqual(plain.id, typed.id)
+  assert.equal((await w.send('POST', '/admin/secret-access/' + plain.id + '/deny', {})).statusCode, 200)
+
+  const [shown] = await w.waiting()
+  assert.deepEqual(shown.type, { categories: ['api_credentials', 'ssh_key'], use: null })
+  const confirm = { shown_type: { categories: shown.type.categories } }
+  // A page that does not show the type cannot approve it, and a password item does not answer it.
+  assert.equal((await w.approve()).statusCode, 409)
+  assert.equal((await w.approve(undefined, confirm)).statusCode, 409)
+  await categorize(w.items.openai, 'api_credentials')
+  assert.equal((await w.approve(undefined, { ...confirm, always: true })).statusCode, 200)
+  assert.equal(await a.issue(typed.id), 200)
+
+  // Relabelling the item ends what the approval and the rule may do with it.
+  await categorize(w.items.openai, 'password')
+  assert.equal(await a.issue(typed.id), 409)
+  const other = typedAgent(w, 'typed')
+  assert.equal((await other.ask({ categories: ['api_credentials', 'ssh_key'] })).state, 'waiting')
+})
+
+test('a standing rule answers only requests of the shape it was approved for', async (t) => {
+  const w = await world(t, true),
+    a = typedAgent(w)
+  w.addPasskey()
+  const first = await a.ask()
+  assert.equal((await w.approve(undefined, { always: true })).statusCode, 200)
+  assert.equal((await w.send('POST', '/admin/secret-access/' + first.id + '/deny', {})).statusCode, 409)
+  // The untyped rule does not speak for a typed request, and a request for signing needs a signer.
+  const receive = await a.ask({ use: 'receive' })
+  assert.equal(receive.state, 'waiting')
+  assert.equal((await w.approve(undefined, { shown_type: { use: 'receive' } })).statusCode, 200)
+  assert.equal(await a.issue(receive.id), 200)
+  await a.ask({ use: 'sign' })
+  assert.equal((await w.approve(undefined, { shown_type: { use: 'sign' } })).statusCode, 409)
+})
+
+test('`--category` asks with a type, and a broker that cannot take it ends the run', async (t) => {
+  const args = ['--agent', 'typed', '--secret', 'KEY=deploy', '--purpose', 'deploy', '--category', 'api_credentials', '--wait', '0', '--', process.execPath, '-e', '']
+  const off = await world(t)
+  await assert.rejects(off.run('exec', args), /did not take --category/)
+  assert.equal((await off.waiting()).length, 0)
+  const on = await world(t, true)
+  await assert.rejects(on.run('exec', args), waitExit)
+  assert.deepEqual((await on.waiting())[0].type, { categories: ['api_credentials'], use: 'receive' })
 })
