@@ -2,11 +2,14 @@
 import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { createHash } from 'node:crypto'
+import { join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { service } from '../server/service.ts'
 
 const dir = mkdtempSync(join(tmpdir(), 'openpassword-load-'))
+const engineBin = process.env.OPENPASSWORD_BENCH_ENGINE_BIN ? resolve(process.env.OPENPASSWORD_BENCH_ENGINE_BIN) : undefined
+const gateway = engineBin ? createHash('sha256').update(readFileSync(join(engineBin,'dostoevsky-gateway'))).digest('hex') : 'disabled'
 const total = 3000
 const concurrency = 40
 const interval = process.argv.includes('--minute') ? 60000 / total : 0
@@ -21,7 +24,7 @@ const api = service(
   },
   false,
   false,
-  { grantPerMinute: 0 },
+  { grantPerMinute: 0, engineBin },
 )
 try {
   const origin = await api.listen({ host: '127.0.0.1', port: 0 })
@@ -118,11 +121,13 @@ try {
   assert.equal(seen, total * 2)
   console.log(
     JSON.stringify({
+      gateway,
       total,
       concurrency,
       events: seen,
       elapsed_ms: Math.round(elapsed),
       rpm: Math.round((total * 60000) / elapsed),
+      p99_ms: Math.round(times[Math.floor(times.length * 0.99)]),
       p95_ms: Math.round(times[Math.floor(times.length * 0.95)]),
     }),
   )

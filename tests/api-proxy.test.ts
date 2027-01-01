@@ -1,4 +1,5 @@
 import test from 'node:test'
+import { request } from 'node:http'
 import assert from 'node:assert/strict'
 import { serveApiProxy } from '../packages/cli/api-proxy.ts'
 
@@ -13,6 +14,14 @@ const answered = (text: string, status = 200) => ({
 
 test('a program that changes its base address makes the brokered call, once', async (t) => {
   const sent: any[] = []
+  const trace: string[] = []
+  let notify = (_: string) => {}
+  const phase = (wanted: string) => new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(() => reject(Error('Missing ' + wanted + ' after ' + trace.join(','))), 5000)
+    notify = event => {
+      if (event === wanted) { clearTimeout(timer); resolve() }
+    }
+  })
   let answers: unknown[] = [],
     base = ''
   serveApiProxy(
@@ -29,7 +38,7 @@ test('a program that changes its base address makes the brokered call, once', as
       if (next instanceof Error) throw next
       return next
     },
-    { wait: async () => {}, patience: 0 },
+    { wait: async () => {}, patience: 0, trace: e => { trace.push(e); notify(e) } },
   )
   while (!base) await new Promise((done) => setTimeout(done, 20))
   t.after(() => process.emit('SIGTERM'))
@@ -73,6 +82,12 @@ test('a program that changes its base address makes the brokered call, once', as
   assert.equal(new Set(keys.slice(0, 3)).size, 1)
   assert.notEqual(keys[3], keys[0])
 
+  // A failed downstream write must retain the key even after the upstream answered.
+  answers = [{ ...answered('ok'), headers: { 'x-invalid': 'bad\nheader' } }, answered('ok')]
+  assert.equal((await post()).status, 502)
+  assert.equal((await post()).status, 200)
+  assert.equal(sent.at(-1)[1].idempotency_key, sent.at(-2)[1].idempotency_key)
+
   // A call that may have been made is not made again by a retry.
   answers = [{ state: 'unknown' }, { state: 'unknown' }]
   assert.equal((await ask('/v1/pay', { method: 'POST' })).status, 502)
@@ -82,16 +97,24 @@ test('a program that changes its base address makes the brokered call, once', as
   // A program that gives up before the first answer, and tries again while it is still coming and after it.
   let release!: (answer: unknown) => void
   answers = [new Promise((done) => (release = done)), { state: 'answered', status: 201 }]
-  const start = sent.length,
-    leaving = new AbortController()
-  const first = ask('/v1/servers', { method: 'POST', signal: leaving.signal }).catch(() => 'gave up')
-  while (sent.length === start) await new Promise((done) => setTimeout(done, 5))
+  const start = sent.length
+  trace.length = 0
+  const first = request(base + '/v1/servers', {
+    method: 'POST', agent: false, headers: { authorization: 'Bearer ' + key, accept: '*/*' },
+  })
+  first.on('error', () => {})
+  first.end()
+  const deadline = Date.now() + 5000
+  while (sent.length === start && Date.now() < deadline) await new Promise(done => setImmediate(done))
+  assert.equal(sent.length, start + 1)
   assert.equal((await ask('/v1/servers', { method: 'POST' })).status, 409)
-  leaving.abort()
-  assert.equal(await first, 'gave up')
-  await new Promise((done) => setTimeout(done, 50))
+  const closed = phase('closed')
+  first.destroy()
+  await closed
+  const released = phase('released')
   release(answered('made', 201))
-  await new Promise((done) => setTimeout(done, 50))
+  await released
+  assert.deepEqual(trace, ['busy', 'closed', 'released'])
   const again = await ask('/v1/servers', { method: 'POST' })
   assert.equal(again.status, 502)
   assert.match(await again.text(), /already made/)

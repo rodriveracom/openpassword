@@ -135,7 +135,7 @@ export const chat = z
 
 // Embedding models the broker offers, each with the length of its vectors. One for now; OPENPASSWORD_EMBEDDING_MODELS
 // (`id:length,id:length`) names the models offered instead, so that others can be added without a release.
-export function embeddingModels(env: string | undefined = process.env.OPENPASSWORD_EMBEDDING_MODELS) {
+export function embeddingModels(env: string | undefined = process.env.OPENPASSWORD_EMBEDDING_MODELS): Map<string, number> {
   const list = env?.trim() ? env.split(',').map((x) => x.trim().split(':')) : [['text-embedding-3-large', '3072']]
   return new Map(
     list.map(([id, length]) => {

@@ -3,13 +3,21 @@
 // access. The owner's other views of key requests (the approvals queue) are unchanged; this is where access is granted.
 import { useCallback, useEffect, useState } from 'react'
 import { askName, lengths, quickGrants, quickHours } from './item-access-names'
-import type { ReleaseRuleView, SecretAccessView, SecretRuleView } from '../server/secret-access'
+import type { ReleaseRuleView, SecretAccessView, SecretRuleView } from '../contracts/console/approval-views'
 
 type Request = (path: string, body?: unknown, method?: string) => Promise<any>
 type Listing = {
   requests: SecretAccessView[]
   rules: SecretRuleView[]
-  items: { id: string; title: string; username: string; release_rules: ReleaseRuleView | null }[]
+  items: {
+    id: string
+    title: string
+    version: number
+    category: string
+    username: string
+    signing_document?: boolean
+    release_rules: ReleaseRuleView | null
+  }[]
 }
 const when = (iso: string) =>
   new Date(iso).toLocaleString('en-GB', {
@@ -23,12 +31,14 @@ const when = (iso: string) =>
 
 export function ItemAccess({
   itemId,
+  version,
   title,
   category,
   request,
   changed,
 }: {
   itemId: string
+  version?: number
   title: string
   category?: string
   request: Request
@@ -36,18 +46,18 @@ export function ItemAccess({
 }) {
   const [listing, setListing] = useState<Listing>()
   const [open, setOpen] = useState(false)
-  const [length, setLength] = useState<(typeof lengths)[number]['id']>('8')
+  const [duration, setLength] = useState<(typeof lengths)[number]['id']>('8')
   const [agent, setAgent] = useState('')
   const [name, setName] = useState(askName(title))
   const [note, setNote] = useState('')
   const [busy, setBusy] = useState(false)
   const read = useCallback(
     () =>
-      request('admin/secret-access').then(
+      request('admin/secret-access?view=detail&item=' + encodeURIComponent(itemId)).then(
         (l: Listing) => setListing(l),
         (e: Error) => setNote(e.message),
       ),
-    [request],
+    [request,itemId],
   )
   useEffect(() => {
     void read()
@@ -76,15 +86,22 @@ export function ItemAccess({
     .filter((r) => r.state !== 'approved' && r.state !== 'waiting' && r.item?.id === itemId)
     .slice(0, 5)
   const rules = listing.rules.filter((r) => r.item?.id === itemId)
-  const signing = listing.items.find((i) => i.id === itemId)?.release_rules ?? null
+  const item = listing.items.find((i) => i.id === itemId)
+  if (!item || !version || item.version !== version)
+    return <p role="alert">This item changed. Reopen it to manage access.</p>
+  const expected = { expected_version: version, expected_category: item.category }
+  const signer = item?.signing_document === true
+  const signing = item?.release_rules ?? null
+  const length = signer ? 'signing' : duration
   // Every computer and agent key that has asked for any key, once each.
   const askers = [
     ...new Map(listing.requests.map((r) => [r.host.id + r.key_fingerprint + r.agent, r])).values(),
   ]
   const chosen = askers.find((a) => a.id === agent) ?? askers[0]
-  const quick = signing
-    ? []
-    : quickGrants(listing.requests, listing.rules, itemId, askName(title), category)
+  const quick =
+    signing || signer
+      ? []
+      : quickGrants(listing.requests, listing.rules, itemId, askName(title), category)
   return (
     <section className="itemAccess" aria-label="Agent access to this item">
       <div className="cardTitle">
@@ -108,6 +125,7 @@ export function ItemAccess({
                       access_id: r.id,
                       name: askName(title),
                       item_id: itemId,
+                      ...expected,
                       hours: quickHours,
                       only_new: true,
                     }),
@@ -136,13 +154,14 @@ export function ItemAccess({
                 way.id === 'signing'
                   ? request(
                       'admin/secret-items/' + itemId + '/rules',
-                      { access_id: chosen.id, signer: false },
+                      { ...expected, access_id: chosen.id, signer },
                       'PUT',
                     )
                   : request('admin/secret-rules', {
                       access_id: chosen.id,
                       name,
                       item_id: itemId,
+                      ...expected,
                       hours: way.hours,
                     }),
               way.id === 'signing'
@@ -186,22 +205,26 @@ export function ItemAccess({
                 />
               </label>
               <div role="radiogroup" aria-label="How long" className="pills">
-                {lengths.map((l) => (
-                  <button
-                    key={l.id}
-                    type="button"
-                    role="radio"
-                    aria-checked={length === l.id}
-                    className={length === l.id ? 'pill ok' : 'pill'}
-                    onClick={() => setLength(l.id)}
-                  >
-                    {l.label}
-                  </button>
-                ))}
+                {lengths
+                  .filter((l) => !signer || l.id === 'signing')
+                  .map((l) => (
+                    <button
+                      key={l.id}
+                      type="button"
+                      role="radio"
+                      aria-checked={length === l.id}
+                      className={length === l.id ? 'pill ok' : 'pill'}
+                      onClick={() => setLength(l.id)}
+                    >
+                      {l.label}
+                    </button>
+                  ))}
               </div>
               {length === 'signing' && (
                 <small>
-                  Every use needs your approval, lasts 10 minutes and can be fetched once.
+                  Every use needs your approval and expires in ten minutes.
+                  {signer &&
+                    ' The broker signs the approved file and sends only the Apple credentials to this agent.'}
                 </small>
               )}
               <button className="primary" disabled={busy} type="submit">

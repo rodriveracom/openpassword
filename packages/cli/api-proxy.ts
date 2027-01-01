@@ -11,7 +11,7 @@ const methods = ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE']
 const largest = 262144
 type Send = (path: string, body?: unknown) => Promise<any>
 type Keys = { keep: (ms: number) => void; forget: () => void }
-type Options = { wait?: () => Promise<unknown>; patience?: number; now?: () => number }
+type Options = { trace?: (event: 'busy' | 'closed' | 'finished' | 'released') => void; wait?: () => Promise<unknown>; patience?: number; now?: () => number }
 
 export function serveApiProxy(
   listening: Listening,
@@ -19,7 +19,7 @@ export function serveApiProxy(
   publish: (bound: number) => () => void,
   api: string,
   send: Send,
-  { wait = () => new Promise((done) => setTimeout(done, 3000)), patience = 90000, now = Date.now }: Options = {},
+  { trace, wait = () => new Promise((done) => setTimeout(done, 3000)), patience = 90000, now = Date.now }: Options = {},
 ) {
   // The request key of each call whose answer has not reached its caller, by what was asked. It is taken before the
   // broker is first asked, so a program that gives up and tries again asks about that call: it is neither put to the
@@ -51,12 +51,13 @@ export function serveApiProxy(
       ...(body ? { body } : {}),
     }
     const same = createHash('sha256').update(JSON.stringify(asked)).digest('hex')
-    for (const [what, held] of kept) if (held.until <= now()) kept.delete(what)
+    for (const [what, held] of kept) if (!busy.has(what) && held.until <= now()) kept.delete(what)
     const given = request.headers['idempotency-key']
     // An earlier attempt under the remembered key may have reached the broker, or the API.
     const open = typeof given !== 'string' && kept.has(same)
     // One at a time: the first may yet fail to deliver its answer, and this one would then have to ask about it.
     if (typeof given !== 'string' && busy.has(same)) {
+      trace?.('busy')
       response.setHeader('Retry-After', '5')
       return refuse(response, 409, 'The same request is being made. Send it again shortly')
     }
@@ -75,7 +76,10 @@ export function serveApiProxy(
     }
     const call = { ...asked, ...(typeof reason === 'string' ? { reason } : {}), idempotency_key: requestKey }
     let gone = response.destroyed
-    response.once('close', () => (gone = true))
+    response.once('close', () => {
+      gone = true
+      if (!response.writableFinished) trace?.('closed')
+    })
     keys.keep(600000)
     if (typeof given === 'string') return ask(response, call, keys, () => gone, false)
     busy.add(same)
@@ -83,6 +87,7 @@ export function serveApiProxy(
       await ask(response, call, keys, () => gone, open)
     } finally {
       busy.delete(same)
+      trace?.('released')
     }
   }
 
@@ -119,11 +124,22 @@ export function serveApiProxy(
       return refuse(response, 409, 'This call is being made. Send the same request again shortly')
     }
     if (answer.state === 'answered' && typeof answer.body === 'string') {
-      // Forgotten only once its caller can have it: one that left will try again, and must not send it anew.
-      if (gone()) keep(600000)
-      else forget()
+      // Completion of the upstream call says nothing about the downstream write.
+      // Keep the key and busy slot until the HTTP response finishes or is abandoned.
+      keep(600000)
+      if (gone() || response.destroyed || response.socket?.destroyed) return
+      const drained = new Promise<boolean>((resolve) => {
+        response.once('finish', () => resolve(true))
+        response.once('close', () => resolve(false))
+        response.once('error', () => resolve(false))
+      })
       response.writeHead(answer.status, { ...answer.headers, 'cache-control': 'no-store' })
-      return response.end(Buffer.from(answer.body, 'base64'))
+      response.end(Buffer.from(answer.body, 'base64'))
+      if (await drained) {
+        forget()
+        trace?.('finished')
+      }
+      return
     }
     // Kept a while, so that a program that retries by itself does not send the call again.
     keep(600000)

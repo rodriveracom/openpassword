@@ -1,7 +1,7 @@
 'use client'
 // What the console's layout hands to the screen of the current address. A screen is drawn only once signed in.
 import { createContext, useContext, type ReactNode, type RefObject } from 'react'
-import type { DepositView } from '../../server/deposits'
+import type { DepositView } from '../../contracts/console/approval-views'
 import type { Tab } from './nav'
 import type { Approval, Connection, Workspace } from './types'
 

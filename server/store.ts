@@ -216,6 +216,10 @@ export function store(dir: string, wrappingFile = process.env.OPENPASSWORD_WRAPP
     CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY,tenant TEXT,action TEXT,subject TEXT,at INTEGER);
     CREATE INDEX IF NOT EXISTS events_tenant ON events(tenant,id);
   `)
+  const { seal, open } = envelope(key)
+  return { db, admin, seal, open }
+}
+export function envelope(key: Buffer) {
   function seal(value: unknown, context: string) {
     const dek = randomBytes(32)
     return (
@@ -230,5 +234,5 @@ export function store(dir: string, wrappingFile = process.env.OPENPASSWORD_WRAPP
       decrypt(decrypt(key, wrapped, 'key/' + context), data, 'value/' + context).toString(),
     )
   }
-  return { db, admin, seal, open }
+  return { seal, open }
 }

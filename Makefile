@@ -52,3 +52,15 @@ backup-age-test:
 	bash scripts/backup-age-test.sh
 backup-age-systemd-test:
 	bash scripts/backup-age-systemd-test.sh
+
+.PHONY: native-conformance
+native-conformance:
+	cargo build --locked --manifest-path native/Cargo.toml --bin openpassword-conform
+	@set -e; for name in admission.group-commit.savepoint-isolation hotswap.store-format.unsafe-level-is-refused store.envelope store.item-doc hotswap.socket.inherited hotswap.hold.stages hotswap.handover.release-request; do \
+	  python3 scripts/conformance.py --case "$$name" --driver ts="node --import tsx scripts/conform-driver.ts" --driver rust="$${CARGO_TARGET_DIR:-native/target}/debug/openpassword-conform"; \
+	done
+
+.PHONY: envelope-differential
+envelope-differential:
+	cargo build --locked --manifest-path native/Cargo.toml --bin openpassword-conform
+	node scripts/envelope-differential.mjs

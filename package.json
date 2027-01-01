@@ -8,6 +8,8 @@
     "start": "concurrently -k \"node --import tsx server/main.ts\" \"next start -H 127.0.0.1\"",
     "test": "node --import tsx --test tests/*.test.ts",
     "typecheck": "tsc --noEmit",
+    "typecheck:split": "sh scripts/typecheck-split.sh",
+    "typecheck:bounded": "sh scripts/typecheck-bounded.sh",
     "verify": "node scripts/check-zeo-tokens.mjs . && npm run packages && npm run typecheck && npm test && npm run build",
     "packages": "npm run build -w @openpassword/client -w @openpassword/connectors -w @openpassword/schemas -w @openpassword/cli",
     "prebuild": "node --experimental-strip-types scripts/source.ts && node scripts/client.ts",

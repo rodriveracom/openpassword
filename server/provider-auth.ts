@@ -64,7 +64,8 @@ export async function scopedToken(
       { 'Content-Type': 'application/json' },
       JSON.stringify({ identifier: b.identifier, password: b.app_password }),
     )
-    if (expectedDid && result.did !== expectedDid) throw Error('Provider identity changed')
+    if (expectedDid && z.object({ did: z.string() }).parse(result).did !== expectedDid)
+      throw Error('Provider identity changed')
     return z.object({ accessJwt: z.string().min(1) }).parse(result).accessJwt
   }
   const app = z

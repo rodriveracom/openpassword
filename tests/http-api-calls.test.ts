@@ -1,17 +1,25 @@
 import test, { type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { DatabaseSync } from 'node:sqlite'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import Fastify from 'fastify'
 import { httpApis } from '../server/http-api.ts'
 import { httpApiCalls, ANSWER_MAX } from '../server/http-api-calls.ts'
 
-async function broker(t: TestContext) {
+async function broker(t: TestContext, file = ':memory:', existing?: string) {
   const api = Fastify(),
-    db = new DatabaseSync(':memory:'),
+    db = new DatabaseSync(file),
     events: string[] = [],
     sent: { url: string; init: RequestInit }[] = []
-  t.after(() => api.close())
-  db.exec(`CREATE TABLE grants(id TEXT PRIMARY KEY,tenant TEXT,label TEXT,active INTEGER);
+  const close = async () => {
+    if (!db.isOpen) return
+    await api.close()
+    db.close()
+  }
+  t.after(close)
+  if (!existing) db.exec(`CREATE TABLE grants(id TEXT PRIMARY KEY,tenant TEXT,label TEXT,active INTEGER);
     CREATE TABLE host_grants(grant_id TEXT,host TEXT); CREATE TABLE cli_hosts(id TEXT,revoked INTEGER);
     INSERT INTO grants VALUES('grant-1','team','Builder',1),('grant-loose','team','Copied',1);
     INSERT INTO host_grants VALUES('grant-1','host-1'); INSERT INTO cli_hosts VALUES('host-1',0)`)
@@ -46,7 +54,7 @@ async function broker(t: TestContext) {
     },
   })
   const post = (url: string, payload: object) => api.inject({ method: 'POST', url, payload })
-  const { id } = (
+  const { id } = existing ? { id: existing } : (
     await post('/admin/apis', {
       label: 'Cloud',
       origin: 'https://api.example.com',
@@ -61,7 +69,7 @@ async function broker(t: TestContext) {
   const calls = '/v1/apis/' + id + '/calls'
   const allow = (grant_ids: string[]) => post('/admin/apis/' + id + '/grants', { grant_ids })
   const reboot = { method: 'POST', path: '/v1/servers/7/reboot', body: '{}', idempotency_key: 'k1', reason: 'Restart the stuck build server' }
-  return { api, db, id, post, calls, allow, reboot, sent, events, state, pending: () => pending('team') }
+  return { api, db, id, close, post, calls, allow, reboot, sent, events, state, pending: () => pending('team') }
 }
 
 test('a granted agent gets an allowed call, with the key attached by the broker only', async (t) => {
@@ -184,4 +192,32 @@ test('a key with quotes is found in a returned header', async (t) => {
   b.state.answer = async () => new Response('', { headers: { etag: secret } })
   const answer = await b.post(b.calls, { method: 'GET', path: '/v1/x', idempotency_key: 'q' })
   assert.equal(answer.json().withheld, 'The answer repeated the key')
+})
+
+
+test('explicit caller keys survive reopening, including interrupted sends', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'op-retry-'))
+  const file = join(dir, 'calls.sqlite')
+  try {
+    const b = await broker(t, file)
+    await b.allow(['grant-1'])
+    const request = { method: 'GET', path: '/v1/servers', idempotency_key: 'caller-1' }
+    const answer = (await b.post(b.calls, request)).json()
+    assert.equal(answer.state, 'answered')
+    const interrupted = { ...request, idempotency_key: 'caller-2' }
+    await b.post(b.calls, interrupted)
+    b.db.exec("UPDATE http_api_calls SET state='sending',status=NULL WHERE idem='caller-2'")
+    await b.close()
+    const reopened = await broker(t, file, b.id)
+    const repeated = (await reopened.post(b.calls, request)).json()
+    assert.equal(repeated.call_id, answer.call_id)
+    assert.equal(repeated.state, 'answered')
+    assert.equal(repeated.body, undefined)
+    assert.equal((await reopened.post(b.calls, interrupted)).json().state, 'unknown')
+    assert.equal((await reopened.post(b.calls, { ...request, path: '/v1/other' })).statusCode, 409)
+    assert.equal(reopened.sent.length, 0)
+    await reopened.close()
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
 })

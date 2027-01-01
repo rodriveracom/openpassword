@@ -89,7 +89,9 @@ export function consoleAuth(
   // The Google subject first admitted for the configured address. It outlives unlinking, so that whoever is later given
   // the same address under another Google account is not admitted.
   if (google)
-    db.exec('CREATE TABLE IF NOT EXISTS owner_google_pin(email TEXT PRIMARY KEY,subject TEXT NOT NULL)')
+    db.exec(
+      'CREATE TABLE IF NOT EXISTS owner_google_pin(email TEXT PRIMARY KEY,subject TEXT NOT NULL)',
+    )
   const profile = (r: FastifyRequest) => session(r).member || 'owner'
   function signIn(reply: FastifyReply, id: string) {
     if (id === 'owner') {
@@ -199,7 +201,10 @@ export function consoleAuth(
     const salt = randomBytes(16).toString('hex'),
       hash = (await derive(b.password, salt, 64)) as Buffer
     if (profile(r) !== id) refuse(403, 'Session changed')
-    if (!previous && db.prepare('SELECT id FROM profile_password WHERE username=? AND id!=?').get(b.username, id))
+    if (
+      !previous &&
+      db.prepare('SELECT id FROM profile_password WHERE username=? AND id!=?').get(b.username, id)
+    )
       refuse(409, 'Username unavailable')
     // A password change leaves the name alone: the form may still hold one from before a rename.
     const updated = previous
@@ -221,9 +226,18 @@ export function consoleAuth(
       db.prepare('SELECT username,salt,hash FROM profile_password WHERE id=?').get(id) ??
       refuse(409, 'Add a password first')
     if (profile(r) !== id) refuse(403, 'Session changed')
-    if (db.prepare('SELECT username FROM profile_password WHERE id!=?').all(id).some((other) => foldedName(other.username) === foldedName(b.username)))
+    if (
+      db
+        .prepare('SELECT username FROM profile_password WHERE id!=?')
+        .all(id)
+        .some((other) => foldedName(other.username) === foldedName(b.username))
+    )
       refuse(409, 'Username unavailable')
-    if (!db.prepare('UPDATE profile_password SET username=? WHERE id=? AND hash=?').run(b.username, id, previous.hash).changes)
+    if (
+      !db
+        .prepare('UPDATE profile_password SET username=? WHERE id=? AND hash=?')
+        .run(b.username, id, previous.hash).changes
+    )
       refuse(409, 'Sign-in settings changed')
     event(session(r).tenant!, 'Username changed', id)
     return { ok: true }
@@ -391,7 +405,8 @@ export function consoleAuth(
     const { confirm } = z.object({ confirm: z.boolean().optional() }).parse(r.body)
     if (confirm) {
       if (link || bootstrap) refuse(422, 'Confirmation links and creates nothing')
-      if (!linkedSubject(profile(r), p)) refuse(409, 'That account is not connected to your profile')
+      if (!linkedSubject(profile(r), p))
+        refuse(409, 'That account is not connected to your profile')
     }
     const sessionId = bootstrap
         ? 'setup'
@@ -497,7 +512,12 @@ export function consoleAuth(
       return failed
     }
     if (String(attempt.session).startsWith(confirming))
-      return confirmedSignIn(r, String(attempt.session).slice(confirming.length), 'google', claims.sub)
+      return confirmedSignIn(
+        r,
+        String(attempt.session).slice(confirming.length),
+        'google',
+        claims.sub,
+      )
     const sub = claims.sub,
       ownerAddress = foldAddress(claims.email) === d.email
     const holder = () =>
@@ -505,7 +525,8 @@ export function consoleAuth(
     const linkedTo = (id: string) =>
       db.prepare("SELECT subject FROM profile_identity WHERE id=? AND provider='google'").get(id)
     // Only ever adds: a linked account is replaced by unlinking it first, never by a callback.
-    const link = (id: string) => db.prepare("INSERT INTO profile_identity VALUES(?,'google',?)").run(id, sub)
+    const link = (id: string) =>
+      db.prepare("INSERT INTO profile_identity VALUES(?,'google',?)").run(id, sub)
     const pin = () =>
       db
         .prepare(
@@ -631,12 +652,14 @@ export function consoleAuth(
         }),
       })
       if (!token.ok) return reply.redirect('/?signin=failed')
-      const body = await token.json()
+      const body = z
+        .object({ id_token: z.string().optional(), access_token: z.string().optional() })
+        .parse(await token.json())
       const d = deployed(p)
       if (d) return reply.redirect(await finishGoogle(d, r, reply, t, body.id_token))
       let sub: string
       if (p === 'apple') {
-        const { payload } = await jwtVerify(body.id_token, appleKeys, {
+        const { payload } = await jwtVerify(z.string().min(1).parse(body.id_token), appleKeys, {
           issuer: 'https://appleid.apple.com',
           audience: String(a.client),
           algorithms: ['RS256'],
@@ -656,11 +679,11 @@ export function consoleAuth(
           },
         })
         if (!user.ok) return reply.redirect('/?signin=failed')
-        const info = await user.json()
+        const info: unknown = await user.json()
         sub =
           p === 'google'
-            ? z.string().min(1).parse(info.sub)
-            : String(z.number().int().positive().parse(info.id))
+            ? z.object({ sub: z.string().min(1) }).parse(info).sub
+            : String(z.object({ id: z.number().int().positive() }).parse(info).id)
       }
       if (app(p)?.secret !== a.secret) throw Error('Provider changed')
       if (String(t.session).startsWith(confirming))

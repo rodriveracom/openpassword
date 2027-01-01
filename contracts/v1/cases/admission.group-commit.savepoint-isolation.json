@@ -1,0 +1,8 @@
+{
+  "steps": [
+    {"op":"admission_group","expect":{"outcomes":["reserved","replay","insufficient","replay"]}},
+    {"op":"admission_read","expect":{"available":0,"claims":2,"charges":1,"outbox":1}},
+    {"do":"switch"},
+    {"op":"admission_read","expect":{"available":0,"claims":2,"charges":1,"outbox":1}}
+  ]
+}

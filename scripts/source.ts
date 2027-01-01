@@ -7,8 +7,12 @@ const inputs = [
   'public/appearance.js',
   'server/dostoevsky/index.js',
   'deploy/edge/Caddyfile',
-  'engines/go.mod',
-  'engines/go.sum',
+  'deploy/systemd/ac.zeo.openpassword.custody.socket',
+  '.gitattributes',
+  'GLOSSARY.md',
+  'ROUTES.md',
+  'examples/harnesses/python/.gitignore',
+  'native/Cargo.lock',
   'README.md',
   'CHANGELOG.md',
   'CONTRIBUTING.md',
@@ -18,6 +22,9 @@ const inputs = [
   'package.json',
   'package-lock.json',
   'tsconfig.json',
+  'tsconfig.app.json',
+  'tsconfig.server.json',
+  'tsconfig.webhost.json',
   'next-env.d.ts',
   'next.config.ts',
   'postcss.config.mjs',
@@ -31,19 +38,21 @@ function collect(dir: string) {
     const path = join(dir, entry.name)
     if (entry.isDirectory()) {
       if (
-        !['dist', 'node_modules', 'build', '__pycache__', '.venv'].includes(entry.name) &&
+        !['target', 'dist', 'node_modules', 'build', '__pycache__', '.venv'].includes(entry.name) &&
         !entry.name.endsWith('.egg-info')
       )
         collect(path)
     } else if (
       entry.isFile() &&
-      (/\.(ts|tsx|py|toml|yml|css|json|woff2|mjs|webp|png|txt|md|service|timer|path|conf|plist|hujson|svg|sh)$/.test(entry.name) ||
+      (/\.(rs|ts|tsx|py|toml|yml|css|json|woff2|mjs|webp|png|txt|md|service|timer|path|conf|plist|hujson|svg|sh)$/.test(entry.name) ||
         entry.name === 'LICENSE')
     )
       inputs.push(path)
   }
 }
 for (const dir of [
+  'native',
+  'keeper',
   'app',
   'server',
   'packages',

@@ -1,0 +1,12 @@
+[package]
+name = "ephemeral"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+dostoevsky-workflow = { path = "../vendor/workflow" }
+serde_json = "1"

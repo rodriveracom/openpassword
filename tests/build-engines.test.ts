@@ -17,9 +17,8 @@ test('the gateway build keeps its flags from a path with spaces, whatever the ca
   const stubs = {
     rustc: 'if [ "$1" = -vV ]; then echo "host: stand-in"; else echo "rustc 1.97.0 (stand-in)"; fi',
     cargo: `printf '%s' "$CARGO_ENCODED_RUSTFLAGS" | tr '\\037' '\\n' > "$RECORD"
-while [ "$1" != --root ]; do shift; done
-mkdir -p "$2/bin" && : > "$2/bin/dostoevsky-gateway"`,
-    go: ':',
+out="$CARGO_TARGET_DIR/stand-in/release"
+mkdir -p "$out" && : > "$out/dostoevsky-gateway" && : > "$out/ephemeral"`,
   }
   for (const [name, body] of Object.entries(stubs)) {
     writeFileSync(join(tools, name), '#!/bin/sh\n' + body + '\n')
@@ -45,7 +44,7 @@ mkdir -p "$2/bin" && : > "$2/bin/dostoevsky-gateway"`,
   assert.equal(flags[0], '--remap-path-prefix=' + cargoHome + '=/cargo')
   assert.match(flags[1], /^--remap-path-prefix=.*\/a checkout\/engines\/rust-build=\/target$/)
   assert.deepEqual(
-    flags.slice(2),
+    flags.slice(2, -1),
     process.platform === 'linux' ? ['-C', 'target-feature=+crt-static'] : [],
   )
 })

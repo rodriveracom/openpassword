@@ -363,7 +363,15 @@ export function issueFiles(
             await res.body?.cancel()
             throw Error('Draft unavailable')
           }
-          const d = await res.json()
+          const d = z
+            .object({
+              id: z.union([z.string(), z.number().int()]),
+              state: z.string(),
+              type: z.string(),
+              isPublished: z.boolean().optional(),
+              isTransactional: z.boolean().optional(),
+            })
+            .parse(await res.json())
           if (
             String(d.id) !== id ||
             !['DRAFT', 'AUTOMATED_DRAFT'].includes(d.state) ||

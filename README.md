@@ -35,7 +35,7 @@ OpenPassword is a self-hosted credential manager and model router. Your provider
 
 ## Quick start
 
-From the root of a cloned or extracted copy of this project, with **Node.js 24 LTS**, **npm**, **Make**, **Go 1.25 or later** and **Rust 1.97.0** installed. `make setup` downloads the two engines' sources from GitHub, crates.io and the Go module proxy, so it needs network access. `make doctor` checks these tools first and installs nothing:
+From the root of a cloned or extracted copy of this project, with **Node.js 24 LTS**, **npm**, **Make** and **Rust 1.97.0** installed. `make setup` downloads locked Rust dependencies from crates.io, so it needs network access. `make doctor` checks these tools first and installs nothing:
 
 **Run as:** your own account · **Where:** the project root on your computer; leave `make dev` running · **sudo:** no
 
@@ -116,3 +116,17 @@ This candidate distributes the server, console, first-party packages and example
 ## Update an existing installation
 
 For the supplied Linux services, on the server as root, install the exact gate-built archive using `sudo sh deploy/upgrade.sh --install ARCHIVE SHA256 VERSION COMMIT`. The updater checks readiness. If activation fails before the new release goes public, it restores the previous build; a later failure is recovered forward with `--recover`. On each workstation, as the account that uses the CLI (no sudo), `sh deploy/update-client.sh` updates the installed CLI using its configured broker address. [Upgrade and rollback instructions](docs/operations.md#upgrade-a-running-systemd-installation)
+
+## Native migration
+
+See the [engineering review](docs/native-review.md) for build changes, backup compatibility and release gates.
+
+See the [follow-up review](docs/native-review-2.md) for approval changes, Rust signer scope, Dostoevsky measurements and outstanding release checks.
+
+[Iteration 3](docs/native-review-3.md) covers selective access revocation, cached approval listings, native admission experiments and current runner checks.
+
+[Iteration 4](docs/native-review-4.md) covers paged approvals, private signing proofs, accounting handoffs and the Rust gateway benchmark.
+
+[Iteration 6](docs/native-review-6.md) adds an opt-in Rust release signer, a resumable picker upgrade, bounded admission and a metadata-preserving Dostoevsky subscriber. Read the deployment gates before enrolling a key.
+
+[Iteration 5](docs/native-review-5.md) covers broker admission, indexed approval categories, the offline Rust witness, batch reads and TypeScript boundaries. Run `npm run typecheck:split` for the console contracts, web UI, broker and web host. Keep `npm run typecheck` for the complete repository.

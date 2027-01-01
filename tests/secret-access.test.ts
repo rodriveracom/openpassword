@@ -74,6 +74,14 @@ async function world(t: { after: (fn: () => Promise<void>) => void }) {
   const answers: string[] = []
   const send = async (method: 'GET' | 'POST' | 'PUT' | 'DELETE', url: string, payload?: object) => {
     const headers: Record<string, string> = cookie ? { cookie } : {}
+    // Rule creation from the item drawer uses the current reviewed item.
+    const target = method === 'PUT' ? /^\/admin\/secret-items\/([^/]+)\/rules$/.exec(url)?.[1]
+      : method === 'POST' && url === '/admin/secret-rules' ? (payload as {item_id: string}).item_id : undefined
+    if (target) {
+      const listing = await api.inject({ method: 'GET', url: '/admin/secret-access', headers })
+      const seen = listing.json().items?.find((i: {id: string}) => i.id === target)
+      payload = { expected_version: seen?.version ?? 1, expected_category: seen?.category ?? 'password', ...payload }
+    }
     let res = await api.inject({ method, url, payload, headers })
     if (res.statusCode === 428 && passkey) {
       const { id, options } = res.json().approval
@@ -136,10 +144,25 @@ async function world(t: { after: (fn: () => Promise<void>) => void }) {
       const message = ['OpenPassword.host.1', id, time, nonce, req.url!.slice(1)].join('.')
       res.end([id, time, nonce, sign(null, Buffer.from(message), signing).toString('base64url')].join('.'))
     })
-    await new Promise<void>((done) => bridge.listen(socket, done))
+    await new Promise<void>((done, reject) => {
+      bridge.once('error', reject)
+      bridge.listen(socket, () => {
+        bridge.off('error', reject)
+        done()
+      })
+    })
     computers.push({ close: () => bridge.close() })
     return { id, socket }
   }
+  const earlier = process.env.OPENPASSWORD_HOST_SOCKET
+  t.after(async () => {
+    if (earlier === undefined) delete process.env.OPENPASSWORD_HOST_SOCKET
+    else process.env.OPENPASSWORD_HOST_SOCKET = earlier
+    computers.forEach((c) => c.close())
+    await api.close()
+    // A detached keeper may still be writing its last lines here.
+    rmSync(base, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
+  })
   const first = await computer('Build host')
   const output: string[] = []
   let keepers = 0
@@ -161,14 +184,6 @@ async function world(t: { after: (fn: () => Promise<void>) => void }) {
       ...extra,
     }
   }
-  const earlier = process.env.OPENPASSWORD_HOST_SOCKET
-  t.after(async () => {
-    process.env.OPENPASSWORD_HOST_SOCKET = earlier
-    computers.forEach((c) => c.close())
-    await api.close()
-    // A detached keeper may still be writing its last lines here.
-    rmSync(base, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
-  })
   const run = (verb: string, args: string[], extra?: Parameters<typeof deps>[0]) =>
     secretAccessCommand(verb, args, deps(extra))
   const file = (agent: string, name: string, to: string, wait = 0, variable = 'OPENAI_API_KEY') =>
@@ -179,9 +194,11 @@ async function world(t: { after: (fn: () => Promise<void>) => void }) {
   const approve = async (item_id = items.openai, extra: object = {}) => {
     const [request] = await waiting()
     assert.ok(request, 'a request is waiting')
+    const seen = (await list()).items.find((i: { id: string }) => i.id === item_id)
     return send('POST', '/admin/secret-access/' + request.id + '/approve', {
       item_id,
       hours: 1,
+      expected_version: seen.version, expected_category: seen.category,
       shown_purpose: request.purpose,
       ...extra,
     })
@@ -515,6 +532,7 @@ test('a paused workspace sends no key, and an unanswered request lapses and free
   const late = await w.send('POST', '/admin/secret-access/' + old.id + '/approve', {
     item_id: w.items.openai,
     hours: 1,
+    expected_version: 1, expected_category: 'password',
     shown_purpose: old.purpose,
   })
   assert.equal(late.statusCode, 409)
@@ -1101,6 +1119,7 @@ test('asking to sign another file replaces neither a waiting nor an approved req
   const approved = await w.send('POST', '/admin/secret-access/' + mine.id + '/approve', {
     item_id: w.item,
     hours: 1,
+    expected_version: 1, expected_category: 'release_signing_key',
     shown_purpose: mine.purpose,
   })
   assert.equal(approved.statusCode, 200)
@@ -1204,6 +1223,7 @@ test('a run never writes its receipt over another request’s', async (t) => {
   const approved = await w.send('POST', '/admin/secret-access/' + waiting.id + '/approve', {
     item_id: w.item,
     hours: 1,
+    expected_version: 1, expected_category: 'release_signing_key',
     shown_purpose: waiting.purpose,
   })
   assert.equal(approved.statusCode, 200)

@@ -69,6 +69,8 @@ The set grows as refusals are touched; a refusal without a code is not yet part 
 | `write_in_progress` | 409 | The first attempt is still running. |
 | `write_outcome_unknown` | 409 | The first attempt was interrupted or failed with a server error. It is not run again. |
 | `write_answer_expired` | 409 | The first attempt was answered, with success or refusal, and the answer is no longer kept. |
+| `list_moved` | 409 | The item a page cursor was cut at is gone or renamed. The owner returns to the first page. |
+| `page_out_of_date` | 409 | An approval or rule does not say which item version and category the console showed. The page is reloaded. |
 
 ## Protocol version
 
@@ -751,3 +753,49 @@ When an inbound page is incomplete, its cursor also carries the message IDs deli
 - **Daily cap.** The grant's `send_limit` caps WhatsApp sends per day, and template and freeform (`twilio.messages.send`) sends share it. A template send on a grant without a cap, or with a cap of zero, is refused before approval with `twilio_send_cap_zero`. The cap counts attempts. Each send is counted just before the provider is called, against the current UTC day, and is not given back if the provider refuses it or its outcome is unknown. The count survives a restart. When today's cap is used up, a new send is refused with `twilio_daily_cap_exhausted` before anyone is asked to approve it. A send approved while the cap still had room is checked again just before it goes out, and refused the same way if other sends used the cap meanwhile. Nothing then reaches the provider. The console asks for the limit when a grant includes a WhatsApp send, and requires it for template sends. A freeform send on a grant without a cap is not counted.
 - **Outcome.** An answer with a message `sid` (`SM`, or `MM` for a message with media, and 32 hex digits in either case) and a short lowercase `status` is confirmed. The result holds `message_sid`, `status` and `confirmation_digest`, the SHA-256 of the canonical `{"message_sid": …}`. A clear provider refusal is `failed_safe` with `twilio_request_refused` or `twilio_credential_refused`. A provider error or an unreadable answer after the call is `ambiguous`: the message may have been sent. That outcome is kept under its invocation key, and asking again under that key returns it without sending. A new key is a new send. Reconcile an ambiguous send by hand, for example with `twilio.outbound_list`, before sending it again.
 
+
+## Native migration coverage
+
+Run `make native-conformance` after setup for the explicit seven-case subset. The
+Rust driver refuses unimplemented operations. Only cases with a switch exercise
+the second process. The envelope case creates a synthetic format record, writes
+one sealed UTF-8 JSON value, switches, and reads it with the other codec.
+`seal_fixture` takes `text` already in JSON.stringify form. `read_fixture` returns
+that text. Both drivers use the same fixture-only 32-byte key filled with byte 37
+and context `fixture`. Never point either driver at an installation.
+
+The second storage fixture writes an encrypted field at version 1 and reads the
+inherited document at version 2. Its context is `fixture/fields/1`. A switch
+closes the writer, checkpoints the SQLite WAL and starts the reader. The three
+parser cases run once per driver. Use `make envelope-differential` for byte
+interoperability over a generated corpus. This does not test native JSON mutation.
+
+## Owner approval preview
+
+The console reads `version` and the effective `category` from each item in
+`GET /admin/secret-access`. Send them as `expected_version` and `expected_category`
+on request approval, standing rule creation and release rule configuration.
+The item ID is in the request body or the release rule path. A stale preview
+returns 409. Ask the owner to review again. Never silently retry with newer fields.
+Changing the username, primary value, secret fields or category ends active
+personal key access and removes standing rules. Restores always do so. Edits
+to title, tags and public fields preserve access and still advance the version.
+The signing-document flag in item_derived_state is a listing optimization.
+The broker opens the selected value again inside the approval transaction.
+
+### Paging the approval picker
+
+An authenticated owner can use these GET views of `/admin/secret-access`.
+
+- `?view=items&prefix=abc&after=id` returns up to 50 items, a nullable `next` item ID and a `tag`. Omit the optional prefix and cursor for the first page. The prefix is literal, with SQLite's default ASCII case folding. The order is title (NOCASE), then ID. A missing or foreign cursor returns 409. Restart after concurrent edits if a stable traversal matters.
+- `?view=detail&item=id` returns the selected item's preview in the items array along with requests and rules.
+- `?view=queue` returns the recent requests, rules and only the titles, IDs and bindings of restricted items. It has a separate tag that expires at the next visible request deadline.
+- The default combined view now returns only the first item page and `next`. Consumers that used the full item array must follow pages. Deploy the updated UI alongside the broker.
+
+Return the exact tag for that view and query as `If-None-Match` to reuse the last successful result on 304. Tags convey no authority. Never reuse them across owner sessions. A tag changes on restart. The picker is a live view and a rename may move an item between pages. The approval write still validates the exact selection.
+
+### Category filtering
+
+Use `view=items&category=database` to search the tenant by effective category before taking a page. The response includes the vocabulary in `categories`. Omit category for all items. Keep the same category and prefix while following `next`. Changing either starts a new traversal.
+
+On legacy databases a response may carry `indexing: true`. It is intermediate, has no ETag and advances no cursor. Repeat the same request while the picker is visible. A single call resolves at most 64 unknowns. Stop retrying on an error. The ordinary unfiltered page still resolves at most 50. Discard a previous selection when its version or effective category changes.

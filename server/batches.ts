@@ -158,19 +158,27 @@ export function batches(
       ids = new Set<string>()
     let cursor = ''
     for (let i = 0; i < 20; i++) {
-      const p = await http(
-        c,
-        'workflows?perPage=50' + (cursor ? '&cursor=' + encodeURIComponent(cursor) : ''),
-        deadline,
-      )
-      if (!Array.isArray(p.data) || !p.pagination) throw Error('loops_refused')
+      const p = z
+        .object({
+          data: z.array(z.object({ id: text })),
+          pagination: z.object({ nextCursor: z.string().nullish() }),
+        })
+        .parse(
+          await http(
+            c,
+            'workflows?perPage=50' + (cursor ? '&cursor=' + encodeURIComponent(cursor) : ''),
+            deadline,
+          ),
+        )
       for (const v of p.data) ids.add(text.parse(v.id))
       cursor = p.pagination.nextCursor ?? ''
       if (!cursor) break
       if (i === 19) throw Error('loops_refused')
     }
     for (const id of ids) {
-      const w = await http(c, 'workflows/' + encodeURIComponent(id), deadline)
+      const w = z
+        .object({ status: z.string(), nodes: z.unknown() })
+        .parse(await http(c, 'workflows/' + encodeURIComponent(id), deadline))
       if (['Draft', 'Paused'].includes(w.status)) continue
       if (!['Sending', 'PausedAndQueueing'].includes(w.status) || !w.nodes)
         throw Error('loops_refused')
@@ -438,12 +446,14 @@ export function batches(
     let reason: string | null = null
     for (const row of rows) {
       try {
-        const value = await http(c, 'contacts/update', deadline, {
-          email: row.email,
-          userId: row.user_id,
-          mailingLists: { [m.list_id]: true },
-          ...(row.source !== undefined ? { source: row.source } : {}),
-        })
+        const value = z.object({ success: z.boolean(), id: z.string() }).safeParse(
+          await http(c, 'contacts/update', deadline, {
+            email: row.email,
+            userId: row.user_id,
+            mailingLists: { [m.list_id]: true },
+            ...(row.source !== undefined ? { source: row.source } : {}),
+          }),
+        ).data
         if (
           value?.success !== true ||
           typeof value.id !== 'string' ||

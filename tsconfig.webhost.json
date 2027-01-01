@@ -1,0 +1,5 @@
+{
+  "extends":"./tsconfig.json",
+  "compilerOptions":{"tsBuildInfoFile":".typecheck/webhost.tsbuildinfo","types":["node"]},
+  "include":["server/console.ts","next.config.ts"]
+}

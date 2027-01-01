@@ -1,3 +1,4 @@
+import { bridgeReady, cliFailure, diagnostic, tail } from './cli-diagnostics.ts'
 import assert from 'node:assert/strict'
 import { execFile, spawn } from 'node:child_process'
 import { once } from 'node:events'
@@ -53,7 +54,7 @@ export async function checkPinnedRequests(page: Page, origin: string, home: stri
       stdio: ['ignore', 'pipe', 'pipe'],
     })
     agents.push(agent)
-    agent.stderr!.on('data', (chunk) => complained.set(agent, (complained.get(agent) ?? '') + chunk))
+    agent.stderr!.on('data', (chunk) => complained.set(agent, tail(complained.get(agent) ?? '',chunk)))
     printed.set(profile, '')
     return new Promise<string>((resolve, reject) => {
       const fail = (why: string) => {
@@ -76,7 +77,7 @@ export async function checkPinnedRequests(page: Page, origin: string, home: stri
     .getByRole('navigation', { name: 'Workspace navigation' })
     .getByLabel(/agent requests? waiting/)
   try {
-    await once(bridge.stderr!, 'data')
+    await bridgeReady(bridge)
     const said = await ask('Pinned reviewer', 'pinned-reviewer')
     const id = /Approve request (\S+) at (\S+?):? /.exec(said)
     assert.ok(id, 'the agent is told where to get access: ' + said)
@@ -119,7 +120,7 @@ export async function checkPinnedRequests(page: Page, origin: string, home: stri
       finished,
       new Promise((_, no) => setTimeout(() => no(Error('pair did not finish')), 15000)),
     ])) as [number]
-    assert.equal(code, 0, 'openpassword pair failed: ' + complained.get(paired))
+    assert.equal(code, 0, 'openpassword pair failed: ' + diagnostic(complained.get(paired) ?? ''))
     assert.match(printed.get('pinned-reviewer')!, /Device paired/)
     await captureBoth(page, 'approvals-pairing-given', false)
     // What was given belongs to that workspace: another one, chosen on the same page, never shows it.
@@ -207,7 +208,7 @@ export async function checkPinnedRequests(page: Page, origin: string, home: stri
           process.execPath,
           ['public/openpassword-cli.cjs', 'operation', 'x.publish', key],
           { env: { ...env, OPENPASSWORD_AGENT: 'pinned-writer' }, timeout: 30000 },
-          (error, stdout) => (error ? reject(Error('Test CLI failed: operation')) : resolve(stdout)),
+          (error, stdout, stderr) => (error ? reject(cliFailure(error, stderr)) : resolve(stdout)),
         )
         child.stdin!.end(JSON.stringify({ text: 'Synthetic pinned check' }))
       })
@@ -289,7 +290,7 @@ export async function checkPinnedRequests(page: Page, origin: string, home: stri
           '--stdin',
         ],
         { env, timeout: 30000 },
-        (error) => (error ? reject(Error('Test CLI failed: key deposit')) : resolve()),
+        (error, _stdout, stderr) => (error ? reject(cliFailure(error, stderr)) : resolve()),
       )
       child.stdin!.end('sk-synthetic-pinned-check-only\n')
     })

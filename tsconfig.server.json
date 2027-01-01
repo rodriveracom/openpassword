@@ -1,0 +1,26 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "jsx": "preserve",
+    "incremental": true,
+    "tsBuildInfoFile": ".typecheck-server.tsbuildinfo",
+    "disableSourceOfProjectReferenceRedirect": true,
+    "types": [
+      "node"
+    ],
+    "lib": [
+      "esnext"
+    ]
+  },
+  "include": [
+    "server/**/*.ts"
+  ],
+  "references": [
+    {
+      "path": "./contracts/console"
+    }
+  ],
+  "exclude": [
+    "server/console.ts"
+  ]
+}

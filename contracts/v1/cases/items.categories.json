@@ -1,0 +1,13 @@
+{
+  "steps": [
+    {"op":"sign_in","save":{"cookie":"cookie"}},
+    {"op":"call","method":"POST","path":"/admin/items","cookie":"$cookie","body":{"title":"Example","username":"","value":"fixture-only"},"expect":{"status":200},"save":{"id":"body.id"}},
+    {"op":"call","method":"POST","path":"/admin/items/${id}","cookie":"$cookie","body":{"expected_version":1,"category":"release_signing_key"},"expect":{"status":422}},
+    {"op":"call","method":"POST","path":"/admin/items/${id}","cookie":"$cookie","body":{"expected_version":1,"category":"api_credentials"},"expect":{"status":200}},
+    {"do":"switch"},
+    {"op":"call","method":"GET","path":"/admin/secret-access","cookie":"$cookie","expect":{"status":200,"body.items.0.category":"api_credentials"}},
+    {"op":"call","method":"POST","path":"/admin/items/${id}","cookie":"$cookie","body":{"expected_version":1,"category":"password"},"expect":{"status":409}},
+    {"op":"call","method":"POST","path":"/admin/items/${id}","cookie":"$cookie","body":{"expected_version":2,"category":"password"},"expect":{"status":200}},
+    {"op":"call","method":"GET","path":"/admin/secret-access","cookie":"$cookie","expect":{"status":200,"body.items.0.category":"password"}}
+  ]
+}

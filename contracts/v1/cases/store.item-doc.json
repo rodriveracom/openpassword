@@ -1,0 +1,7 @@
+{
+  "steps": [
+    {"op":"write_doc","text":"[{\"label\":\"部署\",\"value\":\"🔐\\nclé\",\"secret\":true}]"},
+    {"do":"switch"},
+    {"op":"read_doc","expect":{"tag":"test","text":"[{\"label\":\"部署\",\"value\":\"🔐\\nclé\",\"secret\":true}]"}}
+  ]
+}

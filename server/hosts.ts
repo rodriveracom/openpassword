@@ -440,6 +440,10 @@ export function hosts(
     return { id: host }
   })
   const verified = new WeakMap<FastifyRequest, string>()
+  // Bounded work per authenticated request. Preserve the exact durable uniqueness constraint.
+  const prune = db.prepare(`DELETE FROM host_nonces WHERE rowid IN
+    (SELECT rowid FROM host_nonces WHERE expires < ? ORDER BY expires LIMIT 64)`)
+  const claim = db.prepare('INSERT OR IGNORE INTO host_nonces VALUES(?,?,?)')
   let cleanup = 0
   function identity(r: FastifyRequest, removedOk = false) {
     const proof = r.headers['openpassword-host']
@@ -452,7 +456,7 @@ export function hosts(
       )
       .get(id)
     if (!row) deny()
-    if (verified.get(r) === id) return row
+    if (verified.get(r) === id && (!row.revoked || removedOk)) return row
     if (
       rest.length ||
       !/^\d{13}$/.test(time) ||
@@ -492,16 +496,12 @@ export function hosts(
         'This computer was removed from the workspace. Reconnect it with: openpassword host reconnect',
         'host_removed',
       )
-    if (Date.now() > cleanup) {
-      db.prepare('DELETE FROM host_nonces WHERE expires<?').run(Date.now())
-      cleanup = Date.now() + 30000
+    const now = Date.now()
+    if (Math.abs(now - Number(time)) > 60000) deny()
+    if (now >= cleanup) {
+      cleanup = prune.run(now).changes === 64 ? 0 : now + 30000
     }
-    if (
-      !db
-        .prepare('INSERT OR IGNORE INTO host_nonces VALUES(?,?,?)')
-        .run(id, nonce, Number(time) + 60001).changes
-    )
-      deny()
+    if (!claim.run(id, nonce, Number(time) + 60001).changes) deny()
     verified.set(r, id)
     return row
   }

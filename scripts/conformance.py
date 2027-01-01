@@ -3,13 +3,13 @@
 
     python3 scripts/conformance.py --driver ts="node --import tsx scripts/conform-driver.ts" [--driver other=CMD] [--case NAME]
 
-Each case runs once per ordered pair (writer, reader) of drivers, so that with two implementations every store written
-by one is also opened by the other. contracts/v1/README.md describes the cases and the line protocol.
+Cases without a switch run once per driver. Only a real switch exercises a reader.
 """
 import argparse
 import glob
 import json
 import os
+import sqlite3
 import re
 import shlex
 import subprocess
@@ -76,6 +76,8 @@ def run(case, writer, reader):
     saved = {}
     with tempfile.TemporaryDirectory(prefix="op-conform-") as directory:
         store = os.path.join(directory, "store")
+        if case["steps"][0].get("op") == "admission_group":
+            subprocess.run(["node","--import","tsx",os.path.join(os.path.dirname(__file__), "admission-fixture.ts"),store],check=True)
         driver = Driver(writer, store)
         try:
             for number, step in enumerate(case["steps"], 1):
@@ -87,6 +89,14 @@ def run(case, writer, reader):
                         if step["do"] != "switch":
                             raise Failed("unknown action " + step["do"])
                         driver.close()
+                        # Clean handoff. Crash recovery remains a separate killed-process test.
+                        if os.path.isfile(os.path.join(store, 'vault.sqlite')):
+                            db = sqlite3.connect(os.path.join(store, 'vault.sqlite'))
+                            try:
+                                if db.execute('PRAGMA wal_checkpoint(TRUNCATE)').fetchone()[0]:
+                                    raise Failed('checkpoint busy')
+                            finally:
+                                db.close()
                         driver = Driver(reader, store)
                         continue
                     message = {k: v for k, v in step.items() if k not in ("expect", "counts", "save")}
@@ -126,9 +136,12 @@ def main():
     for path in paths:
         with open(path) as handle:
             case = json.load(handle)
+        switched = any(step.get("do") == "switch" for step in case["steps"])
         for writer_name, writer in drivers:
-            for reader_name, reader in drivers:
+            for reader_name, reader in (drivers if switched else [(writer_name, writer)]):
                 label = "%s writer=%s reader=%s" % (os.path.basename(path)[:-5], writer_name, reader_name)
+                if not switched:
+                    label = os.path.basename(path)[:-5] + " single=" + writer_name
                 try:
                     run(case, writer, reader)
                     print("ok   " + label)

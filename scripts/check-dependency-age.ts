@@ -63,39 +63,8 @@ await Promise.all(Array.from({ length: 8 }, worker))
 if (failures.length) throw Error('Dependency age gate refused:\n' + failures.sort().join('\n'))
 console.log('Verified minimum age for ' + packages.size + ' registry packages')
 
-// Third-party Go modules pinned for the Ephemeral engine. The engine itself is our own library,
-// pinned by exact version in the same file.
-const own = ['github.com/rodriveracom/ephemeral']
-const modules = [
-  ...readFileSync('engines/go.mod', 'utf8').matchAll(
-    /^(?:require)?[ \t]+([a-z0-9./_-]+) (v[0-9A-Za-z.+-]+)(?: \/\/ indirect)?$/gm,
-  ),
-].filter(([, name]) => !own.includes(name))
-if (!modules.length) throw Error('Unrecognized Go dependency list')
-for (const [, name, version] of modules) {
-  const response = await fetch(
-    'https://proxy.golang.org/' + name + '/@v/' + encodeURIComponent(version) + '.info',
-    { redirect: 'error', signal: AbortSignal.timeout(20000) },
-  )
-  if (!response.ok) throw Error('Missing publication metadata for ' + name)
-  const metadata = await response.json(),
-    published = Date.parse(metadata.Time)
-  if (metadata.Version !== version || !Number.isFinite(published) || published > cutoff)
-    throw Error('Dependency age gate refused ' + name + '@' + version)
-}
-console.log('Verified minimum age for ' + modules.length + ' pinned third-party Go modules')
-
-// Third-party crates of the Dostoevsky gateway: every registry package in the lock file of the pinned commit.
-const rev = /^DOSTOEVSKY_REV=([0-9a-f]{40})$/m.exec(
-  readFileSync('scripts/build-engines.sh', 'utf8'),
-)?.[1]
-if (!rev) throw Error('Unrecognized Dostoevsky pin')
-const cargo = await fetch(
-  'https://raw.githubusercontent.com/rodriveracom/dostoevsky/' + rev + '/rust/Cargo.lock',
-  { redirect: 'error', signal: AbortSignal.timeout(20000) },
-)
-if (!cargo.ok) throw Error('Missing the gateway lock file')
-const crates = (await cargo.text())
+// Both engines use the same locked Rust workspace.
+const crates = readFileSync('native/Cargo.lock', 'utf8')
   .split('[[package]]')
   .filter((block) => /^source = /m.test(block))
   .map((block) => {

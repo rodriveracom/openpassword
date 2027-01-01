@@ -3,14 +3,7 @@
 set -eu
 cd "$(dirname "$0")/.."
 root=$(pwd)
-# The two engines are our own libraries, pinned by exact version: the Dostoevsky gateway (Rust) by the commit
-# below, Ephemeral (Go) in engines/go.mod. Cargo takes the gateway's one outside crate from the versions and
-# checksums in that commit's Cargo.lock; every Go module must match engines/go.sum or the build stops. Needs
-# network access to GitHub, crates.io and the Go module proxy.
-DOSTOEVSKY_REV=ada4863b8536e614ca08b1dd4e5318a39114f4fb
 RUST_VERSION=1.97.0
-# cargo install --git does not read the repository's rust-toolchain.toml. A rustup launcher follows the
-# variable; a toolchain put directly on PATH must itself be this version.
 export RUSTUP_TOOLCHAIN=$RUST_VERSION
 command -v cargo >/dev/null || { echo "build-engines: cargo (Rust $RUST_VERSION) is required" >&2; exit 1; }
 case "$(rustc --version)" in
@@ -29,13 +22,11 @@ flags="--remap-path-prefix=$cargo_home=/cargo$sep--remap-path-prefix=$rust_out=/
 # Static on Linux, so the release does not depend on the C library of the host that built it.
 [ "$(uname -s)" != Linux ] || flags="$flags$sep-C${sep}target-feature=+crt-static"
 host=$(rustc -vV | sed -n 's/^host: //p')
-CARGO_ENCODED_RUSTFLAGS="$flags" CARGO_TARGET_DIR="$rust_out/target" cargo install --locked --quiet --target "$host" \
-  --git https://github.com/rodriveracom/dostoevsky --rev "$DOSTOEVSKY_REV" \
-  --root "$rust_out/root" --bin dostoevsky-gateway dostoevsky-cli
-install -m 0755 "$rust_out/root/bin/dostoevsky-gateway" engine-bin/dostoevsky-gateway
+export CARGO_ENCODED_RUSTFLAGS="$flags$sep--remap-path-prefix=$root=/openpassword"
+export CARGO_TARGET_DIR="$rust_out/target"
+cargo build --manifest-path native/Cargo.toml --locked --release --target "$host" \
+  -p dostoevsky-cli -p ephemeral --bin dostoevsky-gateway --bin ephemeral
+for name in dostoevsky-gateway ephemeral; do
+  install -m 0755 "$CARGO_TARGET_DIR/$host/release/$name" "engine-bin/$name"
+done
 rm -rf "$rust_out"
-cd engines
-export CGO_ENABLED=0 GOTOOLCHAIN=local GOWORK=off GOFLAGS=-mod=readonly
-go mod download
-go mod verify
-go build -trimpath -buildvcs=false -o "$root/engine-bin/ephemeral" github.com/rodriveracom/ephemeral/cmd/ephemeral

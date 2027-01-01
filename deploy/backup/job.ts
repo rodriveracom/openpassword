@@ -155,9 +155,16 @@ async function main() {
   let cli: EngineCli | undefined
   try {
     lock.exec('BEGIN EXCLUSIVE')
+    // A job has exactly one scheduler. Never infer completion from the archive alone.
+    const workflow = join(dir, 'workflow.sqlite')
+    const previous = lstatSync(workflow, { throwIfNoEntry: false })
+    if (previous && !previous.isDirectory())
+      throw Error('Cannot resume this workflow. Finish legacy jobs with the release that created them.')
+    if (!previous && receipt().step !== 'created')
+      throw Error('Missing workflow history for an existing backup job')
     cli = new EngineCli(
       fileURLToPath(new URL('../../engine-bin/ephemeral', import.meta.url)),
-      join(dir, 'workflow.sqlite'),
+      workflow,
     )
     await cli.call({
       op: 'register',

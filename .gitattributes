@@ -1,0 +1,2 @@
+# Empty random byte sequences in this upstream vector have a required final delimiter.
+native/vendor/core/testdata/seam-go.txt -text -diff

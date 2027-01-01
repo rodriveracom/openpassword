@@ -1,7 +1,7 @@
+import { bridgeReady, cliFailure } from './cli-diagnostics.ts'
 // A grant bundle in a real browser: the built CLI asks through the host's signing bridge, and the owner decides.
 import assert from 'node:assert/strict'
 import { execFile, spawn } from 'node:child_process'
-import { once } from 'node:events'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Page } from 'playwright-core'
@@ -40,7 +40,7 @@ export async function checkBundles(page: Page, origin: string, home: string) {
         process.execPath,
         ['public/openpassword-cli.cjs', ...args],
         { env: { ...env, OPENPASSWORD_AGENT: agent }, timeout: 30000 },
-        (error, stdout) => (error ? reject(Error('Test CLI failed: ' + args.join(' '))) : resolve(stdout.trim())),
+        (error, stdout, stderr) => (error ? reject(cliFailure(error, stderr)) : resolve(stdout.trim())),
       )
       child.stdin!.end(input)
     })
@@ -49,7 +49,7 @@ export async function checkBundles(page: Page, origin: string, home: string) {
     stdio: ['ignore', 'ignore', 'pipe'],
   })
   try {
-    await once(bridge.stderr!, 'data')
+    await bridgeReady(bridge)
     const file = join(home, 'bundle.json')
     writeFileSync(
       file,

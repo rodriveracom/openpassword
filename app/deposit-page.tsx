@@ -2,7 +2,7 @@
 // One page for a key deposit. The key itself is never shown: the owner compares its fingerprint with the one the
 // depositing computer printed, and the approval sends that fingerprint back.
 import { useEffect, useState } from 'react'
-import type { DepositView } from '../server/deposits'
+import type { DepositView } from '../contracts/console/approval-views'
 
 type Request = (path: string, body?: unknown, method?: string) => Promise<any>
 

@@ -1,0 +1,9 @@
+{
+ "steps":[
+  {"op":"format","expect":{"level":1,"writer_recorded":true}},
+  {"op":"seal_fixture","text":"{\"z\":\"México 🔑\",\"a\":[true,1,null]}"},
+  {"do":"switch"},
+  {"op":"format","expect":{"level":1,"writer_recorded":true}},
+  {"op":"read_fixture","expect":{"text":"{\"z\":\"México 🔑\",\"a\":[true,1,null]}"}}
+ ]
+}

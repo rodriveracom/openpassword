@@ -120,6 +120,15 @@ export const templates: Template[] = [
 // What the New item form sends: the title, the primary secret as `value`, the account line as `username`, and every other
 // field. `form` holds `title`, `category`, `tags` (comma separated), one `value:N` per template field, and any further
 // fields as `extra_label:N`, `extra_value:N`, `extra_secret:N`.
+export const signingFields = [
+  ['ed25519_key', 'Ed25519 private key (PKCS#8 PEM, stays in the broker)'],
+  ['apple_p12', 'Apple certificate (.p12, base64)'],
+  ['apple_p12_password', 'Certificate password'],
+  ['notary_key', 'Notary private key (PEM)'],
+  ['notary_key_id', 'Notary key ID'],
+  ['notary_issuer', 'Notary issuer'],
+] as const
+
 export function itemBody(template: Template, form: FormData) {
   const text = (name: string) => String(form.get(name) ?? '').trim()
   const fields: { label: string; value: string; secret: boolean }[] = []
@@ -131,6 +140,13 @@ export function itemBody(template: Template, form: FormData) {
     else if (entered.trim() !== '') fields.push({ label: f.label, value: entered, secret: !!f.secret })
     if (f.account) username = entered.trim()
   })
+  if (template.category === 'release_signing_key' && form.has('ed25519_key')) {
+    const values = Object.fromEntries(signingFields.map(([name]) => [name, String(form.get(name) ?? '')]))
+    if (Object.values(values).some(v => !v.trim())) throw Error('Complete every signing field')
+    const { ed25519_key, ...deliver } = values
+    value = JSON.stringify({ schema: 'openpassword.release-signing/1', ed25519_key, deliver })
+    return { title: text('title'), username: '', category: template.category, value }
+  }
   for (const key of [...form.keys()].filter((k) => k.startsWith('extra_label:'))) {
     const n = key.slice('extra_label:'.length)
     const label = text(key)

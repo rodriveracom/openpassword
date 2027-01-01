@@ -1,3 +1,4 @@
+import { categories } from './item-fields.ts'
 // An agent asks for a key by name; the owner approves once (or a standing rule of the owner's does); the agent's computer
 // then receives the key, for one command or for a file that is deleted when the access ends.
 //
@@ -50,50 +51,13 @@ export const agentKeyFingerprint = (key: string) =>
     .slice(0, 16)
     .replace(/(.{4})(?!$)/g, '$1 ')
 
-export type SecretAccessState = 'waiting' | 'approved' | 'denied' | 'revoked' | 'expired' | 'used'
+import type { SecretAccessState, SecretAccessView, ReleaseRuleView, SecretRuleView } from '../contracts/console/approval-views.ts'
+export type { SecretAccessState, SecretAccessView, ReleaseRuleView, SecretRuleView } from '../contracts/console/approval-views.ts'
 export const releaseReceiptSchema = 'openpassword.release-receipt/1'
 // The end `openpassword secret sign` puts on a purpose.
 const namesFile = (purpose: unknown) => /(^| )sha256:[0-9a-f]{64}$/.test(String(purpose))
 // The same test on the `purpose` column.
 const namesFileSql = `((length(purpose)=71 OR substr(purpose,-72,1)=' ') AND substr(purpose,-71,7)='sha256:' AND substr(purpose,-64) NOT GLOB '*[^0-9a-f]*')`
-export type SecretAccessView = {
-  id: string
-  state: SecretAccessState
-  name: string
-  purpose: string
-  agent: string
-  key_fingerprint: string
-  host: { id: string; label: string }
-  // False once the computer is removed: a lapsed approval keeps reading `expired`, so the state alone does not say.
-  host_connected: boolean
-  hours: number
-  item: { id: string; title: string } | null
-  rule_id: string | null
-  created_at: string
-  expires_at: string | null
-  delivered_at: string | null
-  released: string | null
-  // Whether the item's username is sent with its value.
-  login: boolean
-}
-export type ReleaseRuleView = {
-  agent: string
-  key_fingerprint: string
-  host: { id: string; label: string }
-  signer: boolean
-}
-export type SecretRuleView = {
-  id: string
-  name: string
-  agent: string
-  key_fingerprint: string
-  host: { id: string; label: string }
-  item: { id: string; title: string } | null
-  hours: number
-  until: string | null
-  login: boolean
-}
-
 type Row = Record<string, unknown>
 type Principal = { tenant: string; role: string }
 
@@ -117,6 +81,8 @@ export function secretAccess(
     CREATE INDEX IF NOT EXISTS secret_access_tenant ON secret_access(tenant,state);
     CREATE INDEX IF NOT EXISTS secret_access_purpose ON secret_access(host,key,agent,name,purpose);
     CREATE TABLE IF NOT EXISTS secret_rules(id TEXT PRIMARY KEY,tenant TEXT NOT NULL,host TEXT NOT NULL,agent TEXT NOT NULL,key TEXT NOT NULL,name TEXT NOT NULL,item TEXT NOT NULL,hours INTEGER NOT NULL,expires INTEGER,created INTEGER NOT NULL,UNIQUE(host,key,agent,name));
+    CREATE INDEX IF NOT EXISTS secret_access_by_item ON secret_access(item,state,expires);
+    CREATE INDEX IF NOT EXISTS secret_rules_by_item ON secret_rules(item);
     CREATE TABLE IF NOT EXISTS item_release_rules(item TEXT PRIMARY KEY,tenant TEXT NOT NULL,host TEXT NOT NULL,agent TEXT NOT NULL,key TEXT NOT NULL,created INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS release_signers(item TEXT PRIMARY KEY);
     CREATE TABLE IF NOT EXISTS secret_logins(access TEXT PRIMARY KEY);
@@ -368,9 +334,12 @@ export function secretAccess(
   })
   api.post('/v1/secrets/requests/:id/issue', async (r: FastifyRequest, reply: FastifyReply) => {
     const b = z.object({ delivery: z.enum(['command', 'file']) }).strict().parse(r.body)
-    const row = own(r)
+    const authenticated = own(r)
     reply.header('Cache-Control', 'no-store')
     return tx(() => {
+      // A committed edit may have revoked the grant since authentication.
+      const row = db.prepare('SELECT * FROM secret_access WHERE id=? AND host=? AND key=?')
+        .get(String(authenticated.id), String(authenticated.host), String(authenticated.key)) ?? fail(404, 'Request unavailable')
       if (broker.paused(String(row.tenant))) fail(423, 'Workspace dispatch paused')
       const rules = releaseRules(row.item)
       if (rules && row.delivered) fail(409, 'This approval was for one use and it has been used. Ask again')
@@ -414,9 +383,12 @@ export function secretAccess(
       .object({ content: z.string().min(4).regex(/^[A-Za-z0-9+/]+={0,2}$/) })
       .strict()
       .parse(r.body)
-    const row = own(r)
+    const authenticated = own(r)
     reply.header('Cache-Control', 'no-store')
     return tx(() => {
+      // A committed edit may have revoked the grant since authentication.
+      const row = db.prepare('SELECT * FROM secret_access WHERE id=? AND host=? AND key=?')
+        .get(String(authenticated.id), String(authenticated.host), String(authenticated.key)) ?? fail(404, 'Request unavailable')
       if (broker.paused(String(row.tenant))) fail(423, 'Workspace dispatch paused')
       const rules = releaseRules(row.item)
       if (row.delivered) fail(409, 'This approval was for one use and it has been used. Ask again')
@@ -506,36 +478,343 @@ export function secretAccess(
   const find = (r: FastifyRequest, tenant: string) =>
     db.prepare('SELECT * FROM secret_access WHERE id=? AND tenant=?').get(id.parse(r.params).id, tenant) ??
     fail(404, 'This request is not in this workspace')
-  const list = (tenant: string) => ({
+  // This projection is only a display hint. Older writers also fire the
+  // triggers, including on replacement. Never trust the hint at authorization.
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS item_derived_state(
+      item TEXT PRIMARY KEY, has_signing_doc INTEGER NOT NULL CHECK(has_signing_doc IN (0,1)));
+    CREATE TRIGGER IF NOT EXISTS op_item_insert AFTER INSERT ON items BEGIN
+      DELETE FROM item_derived_state WHERE item=NEW.id;
+    END;
+    CREATE TRIGGER IF NOT EXISTS op_item_delete AFTER DELETE ON items BEGIN
+      DELETE FROM item_derived_state WHERE item=OLD.id;
+    END;
+    CREATE TRIGGER IF NOT EXISTS op_item_changed AFTER UPDATE OF id,envelope ON items
+    WHEN OLD.envelope IS NOT NEW.envelope OR OLD.id IS NOT NEW.id BEGIN
+      DELETE FROM item_derived_state WHERE item IN (OLD.id,NEW.id);
+    END;
+  `)
+  const project = db.prepare('INSERT OR REPLACE INTO item_derived_state VALUES (?,?)')
+  function indexValue(item: string, value: unknown) {
+    project.run(item, Number(holdsSigningKey(value)))
+  }
+  // Reads the indexed history tail. item_docs is sparse and cannot be used here.
+  const previewQuery = `SELECT i.id,i.title,i.username,m.category,r.item AS restricted,
+    1+COALESCE((SELECT v.version FROM item_versions v WHERE v.item=i.id
+      ORDER BY v.version DESC LIMIT 1),0) AS version,
+    d.has_signing_doc, CASE WHEN d.item IS NULL THEN i.envelope END AS missing
+    FROM items i LEFT JOIN item_meta m ON m.item=i.id
+    LEFT JOIN item_derived_state d ON d.item=i.id
+    LEFT JOIN item_release_rules r ON r.item=i.id WHERE i.tenant=?`
+  const fill = db.prepare(`INSERT OR IGNORE INTO item_derived_state
+    SELECT id,? FROM items WHERE id=? AND tenant=? AND envelope=?`)
+  function preview(tenant: string, i: Row, signing_document: boolean) {
+    const release_rules = i.restricted == null ? null : releaseRuleView(tenant, i.id)
+    return {
+      id: String(i.id),
+      title: String(i.title),
+      username: String(i.username),
+      version: Number(i.version),
+      category:
+        release_rules || signing_document
+          ? 'release_signing_key'
+          : i.category === 'release_signing_key'
+            ? 'password'
+            : String(i.category ?? 'password'),
+      ...(signing_document ? { signing_document: true } : {}),
+      release_rules,
+    }
+  }
+  function describeItems(tenant: string, rows: Row[]) {
+    const missing: { id: string; envelope: string; flag: number }[] = []
+    const items = rows.map((i) => {
+      if (i.has_signing_doc != null) return preview(tenant, i, i.has_signing_doc === 1)
+      const id = String(i.id)
+      const envelope = String(i.missing)
+      const signing = holdsSigningKey(broker.open(envelope, id))
+      missing.push({ id, envelope, flag: Number(signing) })
+      return preview(tenant, i, signing)
+    })
+    // Decrypt outside the writer lock. The ciphertext predicate prevents stale
+    // backfill if another broker changed an item in the meantime.
+    if (missing.length)
+      tx(() => {
+        for (const m of missing) fill.run(m.flag, m.id, tenant, m.envelope)
+      })
+    return items
+  }
+  const queue = (tenant: string) => ({
     requests: db
       .prepare('SELECT * FROM secret_access WHERE tenant=? ORDER BY created DESC LIMIT 100')
       .all(tenant)
       .map(view),
-    rules: db.prepare('SELECT * FROM secret_rules WHERE tenant=? ORDER BY created').all(tenant).map(ruleView),
-    items: db
-      .prepare(
-        'SELECT i.id,i.title,i.username,i.envelope,m.category FROM items i LEFT JOIN item_meta m ON m.item=i.id WHERE i.tenant=? ORDER BY i.title',
-      )
+    rules: db
+      .prepare('SELECT * FROM secret_rules WHERE tenant=? ORDER BY created')
       .all(tenant)
-      .map((i) => {
-        const release_rules = releaseRuleView(tenant, i.id)
-        // Signing rules and signing documents, however they were stored, outrank the stored label.
-        const value = broker.open(String(i.envelope), String(i.id))
-        const signingKey = !!release_rules || (typeof value === 'string' && holdsSigningKey(value))
-        return {
-          id: String(i.id),
-          title: String(i.title),
-          username: String(i.username),
-          // The stored signing key label alone says nothing: an earlier release let the value change under it.
-          category: signingKey
-            ? 'release_signing_key'
-            : i.category === 'release_signing_key'
-              ? 'password'
-              : String(i.category ?? 'password'),
-          release_rules,
-        }
-      }),
+      .map(ruleView),
   })
+  // Keep the revision tenant-local. Triggers also cover older writers and roll back with their changes.
+  db.exec(`CREATE TABLE IF NOT EXISTS vault_ui_seq(tenant TEXT PRIMARY KEY, seq INTEGER NOT NULL);
+    DROP INDEX IF EXISTS picker_title;
+    CREATE INDEX IF NOT EXISTS picker_releases ON item_release_rules(tenant,item);`)
+  for (const table of [
+    'items',
+    'item_meta',
+    'item_versions',
+    'release_signers',
+    'item_release_rules',
+    'cli_hosts',
+    'secret_access',
+    'secret_rules',
+    'secret_logins',
+    'secret_rule_logins',
+    'release_uses',
+  ]) {
+    for (const op of ['INSERT', 'DELETE', 'UPDATE']) {
+      const refs = op === 'UPDATE' ? ['OLD', 'NEW'] : [op === 'INSERT' ? 'NEW' : 'OLD']
+      const changes = refs.map((ref) => {
+        const tenant = [
+          'items',
+          'item_release_rules',
+          'cli_hosts',
+          'secret_access',
+          'secret_rules',
+        ].includes(table)
+          ? ref + '.tenant'
+          : table === 'secret_rule_logins'
+            ? '(SELECT tenant FROM secret_rules WHERE id=' + ref + '.rule)'
+            : ['secret_logins', 'release_uses'].includes(table)
+              ? '(SELECT tenant FROM secret_access WHERE id=' + ref + '.access)'
+              : '(SELECT tenant FROM items WHERE id=' + ref + '.item)'
+        return `INSERT INTO vault_ui_seq SELECT ${tenant},1 WHERE ${tenant} IS NOT NULL
+          ON CONFLICT(tenant) DO UPDATE SET seq=seq+1;`
+      })
+      db.exec(`CREATE TRIGGER IF NOT EXISTS picker_${table}_${op} AFTER ${op} ON ${table}
+        BEGIN ${changes.join(' ')} END`)
+    }
+  }
+  // A blank category denotes an unresolved legacy envelope. Never treat it
+  // as a password or let a cursor jump past a possible match.
+  tx(() => {
+    db.exec(`CREATE TABLE IF NOT EXISTS picker_entries(
+        id TEXT PRIMARY KEY,tenant TEXT NOT NULL,title TEXT COLLATE NOCASE NOT NULL,
+        category TEXT NOT NULL,base TEXT NOT NULL);
+      CREATE INDEX IF NOT EXISTS picker_by_category ON picker_entries(tenant,category,title,id);
+      CREATE INDEX IF NOT EXISTS picker_by_base ON picker_entries(tenant,category,base,title,id);
+      CREATE VIEW IF NOT EXISTS picker_projection AS
+      SELECT i.id,i.tenant,i.title,
+        CASE WHEN d.has_signing_doc=1 THEN 'release_signing_key'
+          WHEN d.item IS NULL THEN '' ELSE base END category,base
+      FROM (SELECT x.id,x.title,x.tenant,CASE WHEN r.item IS NOT NULL THEN 'release_signing_key'
+        WHEN m.category='release_signing_key' THEN 'password' ELSE COALESCE(m.category,'password') END base
+        FROM items x LEFT JOIN item_meta m ON m.item=x.id LEFT JOIN item_release_rules r ON r.item=x.id) i
+      LEFT JOIN item_derived_state d ON d.item=i.id;`)
+    db.exec(
+      'CREATE TABLE IF NOT EXISTS picker_progress(tenant TEXT PRIMARY KEY,title TEXT,id TEXT,done INTEGER NOT NULL)',
+    )
+    for (const table of ['items', 'item_meta', 'item_derived_state', 'item_release_rules']) {
+      const column = table === 'items' ? 'id' : 'item'
+      for (const op of ['INSERT', 'UPDATE', 'DELETE']) {
+        const refs = op === 'UPDATE' ? ['OLD', 'NEW'] : [op === 'INSERT' ? 'NEW' : 'OLD']
+        const ids = refs.map((ref) => ref + '.' + column).join(',')
+        db.exec(`CREATE TRIGGER IF NOT EXISTS project_${table}_${op} AFTER ${op} ON ${table} BEGIN
+          DELETE FROM picker_entries WHERE id IN (${ids});
+          INSERT INTO picker_entries SELECT * FROM picker_projection WHERE id IN (${ids});
+        END`)
+      }
+    }
+  })
+  // Triggers maintain rows moved behind a persisted keyset during the upgrade.
+  function ready(tenant: string) {
+    const read = db.prepare('SELECT * FROM picker_progress WHERE tenant=?')
+    if (read.get(tenant)?.done) return true
+    return tx(() => {
+      const cursor = read.get(tenant)
+      if (cursor?.done) return true
+      const rows = db
+        .prepare(
+          `SELECT id,title FROM items WHERE tenant=?
+        ${cursor ? 'AND (title COLLATE NOCASE,id)>(?,?)' : ''}
+        ORDER BY title COLLATE NOCASE,id LIMIT 257`,
+        )
+        .all(tenant, ...(cursor ? [String(cursor.title), String(cursor.id)] : []))
+      const insert = db.prepare(
+        'INSERT OR IGNORE INTO picker_entries SELECT * FROM picker_projection WHERE id=?',
+      )
+      for (const row of rows.slice(0, 256)) insert.run(row.id)
+      const last = rows[255]
+      db.prepare('INSERT OR REPLACE INTO picker_progress VALUES(?,?,?,?)').run(
+        tenant,
+        last?.title ?? null,
+        last?.id ?? null,
+        Number(rows.length <= 256),
+      )
+      return rows.length <= 256
+    })
+  }
+  const epoch = randomUUID()
+  const revision = db.prepare('SELECT seq FROM vault_ui_seq WHERE tenant=?')
+  // A wall-clock expiry changes the view even in the absence of any write.
+  const queueTags = new Map<string, { seq: number; from: number; until: number; tag: string }>()
+  const pageQuery = z
+    .object({
+      view: z.enum(['items', 'queue', 'detail']).optional(),
+      after: z.string().max(120).optional(),
+      category: z.enum(categories).optional(),
+      prefix: z.string().max(200).optional(),
+      item: z.string().min(1).max(100).optional(),
+    })
+    .strict()
+  // A page starts after a title, so the cursor marks the title it was cut at: a rename in between is told, not skipped.
+  const titleOf = db.prepare('SELECT title FROM items WHERE tenant=? AND id=?')
+  const mark = (title: unknown) => digest(String(title)).slice(0, 16)
+  const cursorAt = (tenant: string, id: unknown) =>
+    String(id) + '~' + mark(titleOf.get(tenant, String(id))!.title)
+  function listing(r: FastifyRequest, reply: FastifyReply) {
+    const { tenant } = owner(r)
+    const q = pageQuery.parse(r.query)
+    reply.header('Cache-Control', 'private, no-store')
+    if (q.view === 'queue') {
+      const seq = Number(revision.get(tenant)?.seq ?? 0)
+      const cached = queueTags.get(tenant)
+      const from = Date.now()
+      if (
+        cached &&
+        cached.seq === seq &&
+        cached.from <= from &&
+        from < cached.until &&
+        cached.tag === r.headers['if-none-match']
+      )
+        return reply.header('ETag', cached.tag).code(304).send()
+      // No secret document is needed to display existing release bindings.
+      const items = db
+        .prepare(
+          `SELECT i.id,i.title FROM item_release_rules b JOIN items i ON i.id=b.item
+        WHERE b.tenant=? AND i.tenant=? ORDER BY i.title,i.id`,
+        )
+        .all(tenant, tenant)
+        .map((i) => ({ ...i, release_rules: releaseRuleView(tenant, i.id) }))
+      const data = { ...queue(tenant), items }
+      const tag = '"' + digest(JSON.stringify([epoch, tenant, seq, data])) + '"'
+      let until = Infinity
+      for (const row of data.requests) {
+        if (row.state === 'waiting')
+          until = Math.min(until, Date.parse(row.created_at) + secretAccessLimits.waitingMs)
+        if (row.state === 'approved' && row.expires_at)
+          until = Math.min(until, Date.parse(row.expires_at))
+      }
+      if (queueTags.size >= 256) queueTags.clear()
+      queueTags.set(tenant, { seq, from, until, tag })
+      reply.header('ETag', tag)
+      return { ...data, tag }
+    }
+    if (q.view === 'detail') {
+      if (!q.item) fail(400, 'Select an item')
+      return {
+        ...queue(tenant),
+        items: describeItems(tenant, db.prepare(previewQuery + ' AND i.id=?').all(tenant, q.item!)),
+      }
+    }
+    if (q.view === 'items' && q.category && !ready(tenant))
+      return { indexing: true, items: [], next: null, categories }
+    const prefix = q.prefix ?? ''
+    if (q.view === 'items') {
+      const seq = revision.get(tenant)?.seq ?? 0
+      const tag =
+        '"' + digest(JSON.stringify([epoch, tenant, seq, prefix, q.after, q.category])) + '"'
+      reply.header('ETag', tag)
+      if (r.headers['if-none-match'] === tag) return reply.code(304).send()
+    }
+    const params = [tenant]
+    let sql = previewQuery
+    if (prefix) {
+      sql += " AND i.title LIKE ? ESCAPE '!'"
+      params.push(prefix.replace(/[!%_]/g, '!$&') + '%')
+    }
+    if (q.after) {
+      const cut = q.after.lastIndexOf('~'),
+        id = q.after.slice(0, cut),
+        last = cut < 0 ? undefined : titleOf.get(tenant, id)
+      if (!last || mark(last.title) !== q.after.slice(cut + 1))
+        throw new Refusal(409, 'The list changed. Return to the first page.', 'list_moved')
+      sql += ' AND (i.title COLLATE NOCASE,i.id)>(?,?)'
+      params.push(String(last!.title), id)
+    }
+    if (q.category && q.view === 'items') {
+      const category = q.category
+      const suffix = sql
+        .slice(previewQuery.length)
+        .replaceAll('i.title COLLATE NOCASE', 'p.title')
+        .replaceAll('i.', 'p.')
+      function seek(kind: string, limit: number, before?: Row) {
+        const base = kind === '' && category !== 'release_signing_key'
+        return db
+          .prepare(
+            `SELECT p.id,p.title FROM picker_entries p
+          WHERE p.tenant=? AND p.category=? ${base ? 'AND p.base=?' : ''} ${suffix}
+          ${before ? 'AND (p.title,p.id)<(?,?)' : ''}
+          ORDER BY p.title,p.id LIMIT ?`,
+          )
+          .all(
+            tenant,
+            kind,
+            ...(base ? [category] : []),
+            ...params.slice(1),
+            ...(before ? [String(before.title), String(before.id)] : []),
+            limit,
+          )
+      }
+      // Once 51 matches are known, later unresolved rows cannot affect this page.
+      const known = seek(category, 51)
+      const unknown = seek('', 65, known[50])
+      const load = db.prepare(previewQuery + ' AND i.id=?')
+      const fetchRows = (ids: Row[]) => ids.map(({ id }) => load.get(tenant, String(id))!)
+      if (unknown.length) {
+        describeItems(tenant, fetchRows(unknown.slice(0, 64)))
+        if (unknown.length > 64) {
+          reply.removeHeader('ETag')
+          return { indexing: true, items: [], next: null, categories }
+        }
+      }
+      const matches = unknown.length ? seek(category, 51) : known
+      return {
+        items: describeItems(tenant, fetchRows(matches.slice(0, 50))),
+        next: matches.length > 50 ? cursorAt(tenant, matches[49].id) : null,
+        categories,
+        tag: reply.getHeader('etag'),
+      }
+    }
+    const rows = db.prepare(sql + ' ORDER BY i.title COLLATE NOCASE,i.id LIMIT 51').all(...params)
+    const page = {
+      items: describeItems(tenant, rows.slice(0, 50)),
+      next: rows.length > 50 ? cursorAt(tenant, rows[49].id) : null,
+    }
+    return q.view === 'items'
+      ? { ...page, categories, tag: reply.getHeader('etag') }
+      : { ...queue(tenant), ...page }
+  }
+  const expectedItem = {
+    expected_version: z.number().int().positive().safe(),
+    expected_category: z.string().min(1).max(64),
+  }
+  // A console page loaded before an upgrade does not say what it showed.
+  function currentPage(body: unknown) {
+    const sent = (body ?? {}) as Record<string, unknown>
+    if (sent.expected_version === undefined || sent.expected_category === undefined)
+      throw new Refusal(
+        409,
+        'This page is out of date. Reload it and choose the item again.',
+        'page_out_of_date',
+      )
+  }
+  function reviewedItem(tenant: string, id: string, expected: { expected_version: number; expected_category: string }) {
+    const item = itemOf(tenant, id) ?? fail(404, 'Item unavailable')
+    const row = db.prepare(previewQuery + ' AND i.id=?').get(tenant, id) ?? fail(404, 'Item unavailable')
+    const seen = preview(tenant, row, holdsSigningKey(broker.open(String(item.envelope), id)))
+    if (seen.version !== expected.expected_version || seen.category !== expected.expected_category)
+      fail(409, 'This item changed since you selected it. Reload and choose the item again.')
+    return item
+  }
   function releaseRuleView(tenant: string, item: unknown): ReleaseRuleView | null {
     const rules = releaseRules(item)
     if (!rules) return null
@@ -589,12 +868,14 @@ export function secretAccess(
     return rule
   }
 
-  api.get('/admin/secret-access', async (r) => list(owner(r).tenant))
+  api.get('/admin/secret-access', async (r, reply) => listing(r, reply))
   api.post('/admin/secret-access/:id/approve', async (r) => {
-    const s = owner(r),
-      b = z
+    const s = owner(r)
+    currentPage(r.body)
+    const b = z
         .object({
           item_id: z.string().min(1).max(100),
+          ...expectedItem,
           hours,
           // What the owner was shown: the agent may ask again with another purpose or length while the page is open.
           shown_purpose: z.string().max(200),
@@ -610,7 +891,7 @@ export function secretAccess(
       if (row.purpose !== b.shown_purpose)
         fail(409, 'This is not the request you were shown. Reload the page')
       if (!hostOf(s.tenant, row.host)) fail(409, 'The computer that asked has been removed')
-      const item = itemOf(s.tenant, b.item_id) ?? fail(404, 'Item unavailable')
+      const item = reviewedItem(s.tenant, b.item_id, b)
       const rules = releaseRules(b.item_id)
       const login = isLogin(row.id)
       if (login && !b.shown_login)
@@ -665,11 +946,13 @@ export function secretAccess(
   })
   // A standing rule for an agent the owner has approved before (its key is the one approved), for any name.
   api.post('/admin/secret-rules', async (r) => {
-    const s = owner(r),
-      b = z
+    const s = owner(r)
+    currentPage(r.body)
+    const b = z
         .object({
           access_id: z.string().uuid(),
           name: keyName,
+          ...expectedItem,
           item_id: z.string().min(1).max(100),
           hours,
           days: z.number().int().min(1).max(3650).optional(),
@@ -685,7 +968,7 @@ export function secretAccess(
           .prepare("SELECT * FROM secret_access WHERE id=? AND tenant=? AND state IN ('approved','revoked')")
           .get(b.access_id, s.tenant) ?? fail(404, 'Choose an agent you have approved before')
       if (!hostOf(s.tenant, from.host)) fail(409, 'That computer has been removed')
-      const item = itemOf(s.tenant, b.item_id) ?? fail(404, 'Item unavailable')
+      const item = reviewedItem(s.tenant, b.item_id, b)
       if (b.login && !item.username) fail(409, 'This item has no username')
       if (releaseRules(b.item_id)) fail(409, 'This key asks every time: it cannot have a standing rule')
       // A rule is one per computer, agent key and name, across all items. Writing over it would move the name to this item
@@ -732,16 +1015,16 @@ export function secretAccess(
 
   // Release signing rules for an item. The computer and agent key are those of a request the owner has seen.
   api.put('/admin/secret-items/:id/rules', async (r) => {
-    const s = owner(r),
-      item = z.object({ id: z.string().min(1).max(100) }).parse(r.params).id,
-      { access_id, signer } = z
-        .object({ access_id: z.string().uuid(), signer: z.boolean().default(false) })
+    const s = owner(r)
+    currentPage(r.body)
+    const item = z.object({ id: z.string().min(1).max(100) }).parse(r.params).id,
+      { access_id, signer, ...expected } = z
+        .object({ ...expectedItem, access_id: z.string().uuid(), signer: z.boolean().default(false) })
         .strict()
         .parse(r.body)
     return tx(() => {
-      const held = itemOf(s.tenant, item) ?? fail(404, 'Item unavailable')
+      const held = reviewedItem(s.tenant, item, expected)
       if (signer) {
-        // An item's value cannot be edited, so what is checked here is what will be used.
         const checked = releaseSigner(broker.open(String(held.envelope), String(held.id)))
         if (typeof checked === 'string') fail(422, checked)
       }
@@ -781,6 +1064,8 @@ export function secretAccess(
 
   return {
     // Whether an item is under release signing rules, so that no other way of using it is opened.
+    endGrants,
+    indexValue,
     restricted: (item: string) => !!releaseRules(item),
     holdsSigningKey,
     // The requests waiting for this owner, for the Approvals list and its count.

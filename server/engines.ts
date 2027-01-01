@@ -117,47 +117,49 @@ export function engines(
       }
       const read = async () => {
         for (let offset = 0n; active && !stopped && received < 8192; ) {
-          const record = await client.read('events', 0, offset, 10000)
-          if (!record) continue
-          const bytes = new TextDecoder().decode(record.value)
-          const entries: unknown = JSON.parse(bytes)
-          if (
-            !Array.isArray(entries) ||
-            !entries.length ||
-            entries.length > 64 ||
-            record.offset !== offset
-          )
-            throw Error('Invalid stream batch')
-          const rows = batch.all(0, entries.length)
-          if (
-            record.id !== String(rows[0]?.seq) ||
-            bytes !== encode(rows) ||
-            rows.length !== entries.length
-          )
-            throw Error('Stream receipt mismatch')
-          const audiences = new Map<string, [string, string]>()
-          db.exec('BEGIN IMMEDIATE')
-          try {
-            for (const row of rows) {
-              if (row.kind === 'activity') {
-                advance.run(row.source)
-                const audience = scope.get(row.source)
-                if (audience) {
-                  const pair: [string, string] = [String(audience.tenant), String(audience.actor)]
-                  audiences.set(JSON.stringify(pair), pair)
+          const records = await client.readBatch('events', 0, offset, 10000)
+          for (const record of records) {
+            if (stopped || !active || received >= 8192) break
+            const bytes = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(record.value)
+            const entries: unknown = JSON.parse(bytes)
+            if (
+              !Array.isArray(entries) ||
+              !entries.length ||
+              entries.length > 64 ||
+              record.offset !== offset
+            )
+              throw Error('Invalid stream batch')
+            const rows = batch.all(0, entries.length)
+            if (
+              record.id !== String(rows[0]?.seq) ||
+              bytes !== encode(rows) ||
+              rows.length !== entries.length
+            )
+              throw Error('Stream receipt mismatch')
+            const audiences = new Map<string, [string, string]>()
+            db.exec('BEGIN IMMEDIATE')
+            try {
+              for (const row of rows) {
+                if (row.kind === 'activity') {
+                  advance.run(row.source)
+                  const audience = scope.get(row.source)
+                  if (audience) {
+                    const pair: [string, string] = [String(audience.tenant), String(audience.actor)]
+                    audiences.set(JSON.stringify(pair), pair)
+                  }
                 }
+                ack.run(row.seq)
               }
-              ack.run(row.seq)
+              db.exec('COMMIT')
+            } catch (error) {
+              db.exec('ROLLBACK')
+              throw error
             }
-            db.exec('COMMIT')
-          } catch (error) {
-            db.exec('ROLLBACK')
-            throw error
+            for (const pair of audiences.values()) wake(...pair)
+            received += rows.length
+            if (received >= 8192) streamHint.wake()
+            offset++
           }
-          for (const pair of audiences.values()) wake(...pair)
-          received += rows.length
-          if (received === 8192) streamHint.wake()
-          offset++
         }
       }
       const publish = async () => {

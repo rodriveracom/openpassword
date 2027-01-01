@@ -180,3 +180,22 @@ test('neither a new value nor a restore leaves the signing key label on an ordin
   assert.equal((await edit({ value: 'sk-ordinary-0003', category: 'api_credentials' }, 5)).statusCode, 200)
   assert.equal(await listed(), 'api_credentials')
 })
+
+test('structured signing input keeps the signing key out of the delivery and item metadata', async () => {
+  const { itemBody, templates, signingFields } = await import('../app/item-templates.ts')
+  const form = new FormData()
+  const template = templates.find(t => t.category === 'release_signing_key')!
+  for (const [name] of signingFields) form.set(name, 'synthetic-' + name)
+  form.set('apple_p12_password', ' spaces matter ')
+  form.set('title', 'Example')
+  const result = itemBody(template, form)
+  const { schema, ed25519_key, deliver } = JSON.parse(result.value)
+  assert.equal(schema, releaseSigningSchema)
+  assert.equal(ed25519_key, 'synthetic-ed25519_key')
+  assert.equal(deliver.apple_p12_password, ' spaces matter ')
+  assert.equal(Object.keys(deliver).length, 5)
+  assert.ok(!JSON.stringify(deliver).includes(ed25519_key))
+  assert.equal('fields' in result, false)
+  form.delete('notary_key')
+  assert.throws(() => itemBody(template, form))
+})

@@ -6,6 +6,7 @@ export class Client {
   constructor(url: string, token: string);
   publish(topic: string, value: Uint8Array, options?: {key?: string; id?: string}): Promise<Receipt>;
   read(topic: string, partition: number, offset: bigint, waitMs?: number): Promise<StreamRecord | null>;
+  readBatch(topic: string, partition: number, offset: bigint, waitMs?: number, limit?: number): Promise<StreamRecord[]>;
   position(topic: string, partition: number, group: string): Promise<Position>;
   commit(topic: string, partition: number, group: string, expected: bigint, state?: Uint8Array): Promise<void>;
 }

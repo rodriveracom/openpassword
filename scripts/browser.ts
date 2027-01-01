@@ -1,3 +1,4 @@
+import { cliFailure, tail } from './cli-diagnostics.ts'
 import { companyDemo, capture } from './company-demo.ts'
 import { checkBundles } from './bundle-check.ts'
 import { checkWorkspaceSwitch } from './workspace-check.ts'
@@ -87,8 +88,8 @@ try {
                 OPENPASSWORD_BROKER: origin,
               },
             },
-            (err, stdout) =>
-              err ? reject(Error('Test CLI failed: ' + command)) : resolve(stdout.trim()),
+            (err, stdout, stderr) =>
+              err ? reject(cliFailure(err, stderr)) : resolve(stdout.trim()),
           )
           child.stdin!.end(input)
         })
@@ -762,7 +763,7 @@ try {
       })
       let asked = '',
         askedOut = ''
-      asking.stderr!.on('data', (part) => (asked += part))
+      asking.stderr!.on('data', (part) => (asked = tail(asked,part)))
       asking.stdout!.on('data', (part) => (askedOut += part))
       const askingDone = once(asking, 'close')
       asking.stdin!.end('\n')

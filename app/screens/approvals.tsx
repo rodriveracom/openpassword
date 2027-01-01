@@ -1,7 +1,7 @@
 // Approvals: everything that waits for the owner's yes or no.
 import type { ReactNode } from 'react'
 import { ShieldCheck } from 'lucide-react'
-import type { DepositView } from '../../server/deposits'
+import type { DepositView } from '../../contracts/console/approval-views'
 import { describeAction } from '../action-words'
 import { requestAnchor } from '../activity-names'
 import { request } from '../console/api'
@@ -15,6 +15,7 @@ import { McpCallCard } from '../service-calls'
 import { ApiCallCard } from '../api-calls'
 
 export function Approvals({
+  create,
   w,
   linked,
   given,
@@ -27,6 +28,7 @@ export function Approvals({
   give,
   said,
 }: {
+  create?: (category: string) => void
   w: Workspace
   linked: string
   given: string
@@ -59,7 +61,7 @@ export function Approvals({
           </p>
         )}
       {w.role === 'owner' && (
-        <KeyAccess busy={busy} request={request} work={work} reload={load} />
+        <KeyAccess create={create} busy={busy} request={request} work={work} reload={load} />
       )}
       {asked.map((a) => {
         const service = services.servers?.find((s) => s.id === a.server_id)

@@ -1,7 +1,7 @@
 // What the console reads about a workspace (GET /api/admin/workspace).
 import type { BudgetAsk } from '../services'
 import type { Provider } from '../../packages/connectors'
-import type { DepositView } from '../../server/deposits'
+import type { DepositView } from '../../contracts/console/approval-views'
 import type { McpCall } from '../service-calls'
 import type { ApiCall } from '../api-calls'
 export type Connection = {

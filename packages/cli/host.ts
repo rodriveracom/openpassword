@@ -415,7 +415,8 @@ export function serveHost(origin: string, socket: string) {
     const sig = sign(null, Buffer.from(message), key).toString('base64url')
     res.end([identity.id, time, nonce, sig].join('.'))
   })
-  const failed = () => {
+  const failed = (code?: string) => {
+    if (code && /^E[A-Z_]{2,24}$/.test(code)) console.error(code)
     console.error('Host bridge could not listen. Check the socket directory and existing bridge.')
     process.exitCode = 1
   }
@@ -435,7 +436,7 @@ export function serveHost(origin: string, socket: string) {
   // nobody listening and is removed, once; anything else at that path stays.
   let cleared = false
   server.on('error', (e: NodeJS.ErrnoException) => {
-    if (e.code !== 'EADDRINUSE' || cleared) return failed()
+    if (e.code !== 'EADDRINUSE' || cleared) return failed(e.code)
     const probe = connect(socket, () => {
       probe.destroy()
       failed()

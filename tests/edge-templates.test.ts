@@ -50,6 +50,16 @@ test('every tracked file that ships is in the public source download', (t) => {
   const listed = execFileSync('tar', ['-tzf', 'public/openpassword-source.tar.gz'], {
     encoding: 'utf8',
   }).split('\n')
+  // The public archive includes the tests and their keeper imports even
+  // though the keeper is outside the broker's runtime payload.
+  for (const required of [
+    'deploy/systemd/ac.zeo.openpassword.custody.socket',
+    'keeper/keeper.ts',
+    'keeper/linux.ts',
+    'keeper/macos.ts',
+    'native/Cargo.lock',
+    'native/src/bin/openpassword-custody.rs',
+  ]) assert.ok(listed.includes(required), required)
   assert.deepEqual(
     shipped.filter((name) => !listed.includes(name)),
     [],

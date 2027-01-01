@@ -93,6 +93,53 @@ export class Client {
       id: decodeURIComponent(res.headers.get("Dostoevsky-ID")), time: res.headers.get("Dostoevsky-Time"),
       value: await bounded(res, MAX_BODY) };
   }
+  async readBatch(topic, partition, offset, waitMs = 0, limit = 64) {
+    const single = async () => {
+      const r = await this.read(topic, partition, offset, waitMs);
+      return r ? [r] : [];
+    };
+    if (!Number.isInteger(limit) || limit < 1 || limit > 256) throw RangeError("limit");
+    let res;
+    try {
+      res = await this.#call("read-batch", { topic, partition, offset, wait_ms: waitMs, limit, format: "records1" });
+    } catch (e) {
+      if (e instanceof ClientError && e.status === 404) return single();
+      throw e;
+    }
+    const format = res.headers.get("Dostoevsky-Format");
+    if (!format) {
+      await res.body?.cancel();
+      return single();
+    }
+    const body = await bounded(res, 4 << 20);
+    const view = new DataView(body.buffer, body.byteOffset, body.byteLength);
+    const count = res.headers.get("Dostoevsky-Count");
+    const invalid = () => { throw new ClientError(res.status, "invalid_batch"); };
+    if (format !== "records1" || !/^(0|[1-9][0-9]{0,2})$/.test(count) ||
+        Number(count) > limit || (res.status === 204) !== (count === "0")) invalid();
+    let i = 0;
+    function field() {
+      if (i + 4 > body.length) invalid();
+      const len = view.getUint32(i);
+      i += 4;
+      if (len > MAX_BODY || i + len > body.length) invalid();
+      const value = body.subarray(i, i + len);
+      i += len;
+      return value;
+    }
+    const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+    const records = [];
+    for (let j = 0; j < Number(count); j++) {
+      const at = offset + BigInt(j);
+      if (i + 8 > body.length || view.getBigInt64(i) !== at) invalid();
+      i += 8;
+      const time = decoder.decode(field()), id = decoder.decode(field()), key = decoder.decode(field());
+      if (!time.endsWith("Z") || !Number.isFinite(Date.parse(time))) invalid();
+      records.push({ partition, offset: at, time, id, key, value: field() });
+    }
+    if (i !== body.length) invalid();
+    return records;
+  }
   async position(topic, partition, group) {
     const res = await this.#call("position", { topic, partition, group });
     return { next: BigInt(res.headers.get("Dostoevsky-Next")), state: await bounded(res, MAX_BODY) };

@@ -52,7 +52,7 @@ function short(text: string) {
   return out.toWellFormed()
 }
 
-export function activityFeed(api: FastifyInstance, db: DatabaseSync, deps: Deps) {
+export function activityFeed(api: FastifyInstance, db: DatabaseSync, deps: Deps): { end(): void; created(tenant: string): number | null } {
   db.exec(`CREATE TABLE IF NOT EXISTS activity_source(id INTEGER PRIMARY KEY CHECK(id=1),source TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS activity_tokens(tenant TEXT PRIMARY KEY,digest TEXT NOT NULL UNIQUE,created INTEGER NOT NULL)`)
   db.prepare('INSERT OR IGNORE INTO activity_source VALUES(1,?)').run(randomUUID())

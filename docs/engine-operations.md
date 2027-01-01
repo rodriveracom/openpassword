@@ -1,6 +1,6 @@
 # Engines in the OpenPassword broker
 
-The 0.5.0 candidate builds on the 0.4.1 store. The gate builds both executables and installs them beside Node in the same release tree. The Dostoevsky gateway is built with Rust from the commit pinned in `scripts/build-engines.sh`; Ephemeral is built with Go from the version pinned in `engines/go.mod` and `engines/go.sum`. The build stops on any mismatch. Development and gate hosts need Node 24.19.0, Go 1.26.2 and Rust 1.97.0. Production uses the bundled binaries. Startup requires both engines. Health reports starting until both are reachable. Only the broker serves clients. Multiple client hosts can use one broker.
+Both required engines build from the vendored Dostoevsky sources and native/Cargo.lock with Rust 1.97.0. Node 24 runs the broker. Only the broker serves clients.
 
 | Responsibility | Authoritative data | Recovery |
 | --- | --- | --- |
@@ -34,7 +34,7 @@ OPENPASSWORD_SKIP_SYSTEMD_PATH=1 make backup-age-test
 
 `make acceptance` runs `make verify`, the streaming load with a worker restart (`scripts/agent-load.ts`), the backup interruption and restore check (`scripts/backup-job-test.sh`) and, on Linux only, the idle CPU and memory probe (`scripts/engine-cost.ts`). The backup check needs `age` and `age-keygen` on the PATH; `go install filippo.io/age/cmd/...@v1.2.1` provides them. The repository runs no hosted workflow. Keep a passing run at the exact commit for Linux ARM64 and for macOS before relying on that platform.
 
-The build compiles the two MIT-licensed engines from pinned sources. The Dostoevsky gateway is the Rust one, at ada4863b8536e614ca08b1dd4e5318a39114f4fb, with the crates its lock file names. One of them is not ours: [subtle](licenses/subtle.txt). Ephemeral is pinned to v0.3.0 (c2e078a2b30481e3df2300c24891befebf688c4c), and `go mod verify` checks every module against `engines/go.sum`. The TypeScript application uses the upstream JavaScript HTTP client and a serialized JSON-lines adapter for the Ephemeral CLI. A failed request closes that CLI. The next epoch reconstructs outstanding work from committed intents.
+The historical executable name ephemeral now selects our Rust workflow adapter. It implements only the broker and maintenance line protocol. Finish existing backup jobs before switching. The new worker refuses a legacy SQLite job file. See native/README.md for provenance and rollback.
 
 ## Returning to the release before an upgrade
 

@@ -691,7 +691,7 @@ function EditItem({
               onChange={(e) => setForm({ ...form, tags: e.target.value })}
             />
           </label>
-          <small>Saving keeps the earlier version, so you can restore it.</small>
+          <small>Title, tag and public field edits keep access. Changing the username, secret, secret fields or category revokes active key access and standing rules.</small>
           <div className="fieldActions">
             <button
               type="button"
@@ -716,6 +716,7 @@ function EditItem({
       {versions.length > 1 && (
         <details>
           <summary>Version history ({versions.length})</summary>
+          <p>Restoring revokes active key access and standing rules for this item.</p>
           <ul>
             {versions.map((v) => (
               <li key={v.version}>
@@ -1022,6 +1023,7 @@ function Detail({
                     {owner && (
                       <ItemAccess
                         itemId={id}
+                        version={item.version}
                         title={item.title}
                         category={item.category}
                         request={request}

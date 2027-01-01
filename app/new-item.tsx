@@ -1,6 +1,7 @@
 'use client'
 import { useState } from 'react'
-import { Globe,
+import {
+  Globe,
   Banknote,
   Layers,
   CreditCard,
@@ -18,7 +19,7 @@ import { Globe,
   X,
   type LucideIcon,
 } from 'lucide-react'
-import { templates, type Template } from './item-templates'
+import { signingFields, templates, type Template } from './item-templates'
 
 const icons: Record<string, LucideIcon> = {
   api_credentials: KeyRound,
@@ -141,65 +142,98 @@ export function NewItem({
           autoFocus
         />
       </label>
-      {chosen.fields.map((f, i) => (
-        <label key={f.label}>
-          {f.label}
-          {f.kind === 'multiline' ? (
-            <textarea
-              name={'value:' + i}
-              required={!!f.primary}
-              autoComplete="off"
-              spellCheck={false}
-              placeholder={f.placeholder}
-            />
-          ) : (
-            <input
-              name={'value:' + i}
-              required={!!f.primary}
-              type={f.secret ? 'password' : f.kind === 'date' ? 'date' : 'text'}
-              autoComplete="off"
-              placeholder={f.placeholder}
-            />
-          )}
-        </label>
-      ))}
-      {extras.map((n) => (
-        <fieldset key={n} className="extraField">
-          <input
-            name={'extra_label:' + n}
-            aria-label="Field name"
-            placeholder="field name"
-            maxLength={100}
-          />
-          <input
-            name={'extra_value:' + n}
-            aria-label="Field value"
-            placeholder="value"
-            autoComplete="off"
-          />
-          <label className="inline">
-            <input type="checkbox" name={'extra_secret:' + n} /> secret
-          </label>
+      {chosen.category === 'release_signing_key' ? (
+        <>
+          <p>
+            Only the Ed25519 key stays in the broker. The approved signer receives all five Apple
+            fields.
+          </p>
+          {signingFields.map(([name, label]) => (
+            <label key={name}>
+              {label}
+              {['ed25519_key', 'notary_key', 'apple_p12'].includes(name) ? (
+                <textarea
+                  name={name}
+                  required
+                  maxLength={60000}
+                  spellCheck={false}
+                  autoComplete="off"
+                />
+              ) : (
+                <input
+                  name={name}
+                  required
+                  maxLength={60000}
+                  type={name === 'apple_p12_password' ? 'password' : 'text'}
+                  autoComplete="off"
+                />
+              )}
+            </label>
+          ))}
+        </>
+      ) : (
+        <>
+          {chosen.fields.map((f, i) => (
+            <label key={f.label}>
+              {f.label}
+              {f.kind === 'multiline' ? (
+                <textarea
+                  name={'value:' + i}
+                  required={!!f.primary}
+                  autoComplete="off"
+                  spellCheck={false}
+                  placeholder={f.placeholder}
+                />
+              ) : (
+                <input
+                  name={'value:' + i}
+                  required={!!f.primary}
+                  type={f.secret ? 'password' : f.kind === 'date' ? 'date' : 'text'}
+                  autoComplete="off"
+                  placeholder={f.placeholder}
+                />
+              )}
+            </label>
+          ))}
+          {extras.map((n) => (
+            <fieldset key={n} className="extraField">
+              <input
+                name={'extra_label:' + n}
+                aria-label="Field name"
+                placeholder="field name"
+                maxLength={100}
+              />
+              <input
+                name={'extra_value:' + n}
+                aria-label="Field value"
+                placeholder="value"
+                autoComplete="off"
+              />
+              <label className="inline">
+                <input type="checkbox" name={'extra_secret:' + n} /> secret
+              </label>
+              <button
+                type="button"
+                aria-label="Remove this field"
+                onClick={() => setExtras(extras.filter((x) => x !== n))}
+              >
+                <X size={14} />
+              </button>
+            </fieldset>
+          ))}
           <button
             type="button"
-            aria-label="Remove this field"
-            onClick={() => setExtras(extras.filter((x) => x !== n))}
+            className="quietLink"
+            onClick={() => setExtras([...extras, (extras.at(-1) ?? 0) + 1])}
           >
-            <X size={14} />
+            <Plus size={14} /> add another field
           </button>
-        </fieldset>
-      ))}
-      <button
-        type="button"
-        className="quietLink"
-        onClick={() => setExtras([...extras, (extras.at(-1) ?? 0) + 1])}
-      >
-        <Plus size={14} /> add another field
-      </button>
-      <label>
-        tags
-        <input name="tags" placeholder="comma, separated" maxLength={400} />
-      </label>
+          <label>
+            tags
+            <input name="tags" placeholder="comma, separated" maxLength={400} />
+          </label>
+        </>
+      )}
       <div className="vaultPill" role="group" aria-label="Which vault">
         <span aria-current="true">Shared</span>
         <button type="button" onClick={personal}>

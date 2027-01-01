@@ -1,6 +1,6 @@
 // The two things that wait for the owner wherever they are listed: a deposited key, and a provider write.
 import type { MutableRefObject } from 'react'
-import type { DepositView } from '../../server/deposits'
+import type { DepositView } from '../../contracts/console/approval-views'
 import { describeAction } from '../action-words'
 import { ApprovalPreview } from '../approval-preview'
 import { request } from '../console/api'

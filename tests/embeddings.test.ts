@@ -338,3 +338,24 @@ test('a budget no route could spend is refused when the grant is made', async (t
   assert.equal((await make(lease(model, { ...price, kind: 'embedding' }))).statusCode, 200)
   assert.equal((await make(lease('gpt-4o', { ...price, output: 1 }))).statusCode, 200)
 })
+
+test('a concurrent burst reserves before dispatch and records each accepted execution once', async t => {
+  const b = await broker(t, good(1), {calls: 2})
+  const {installEngineSchema}=await import('../server/engine-schema.ts')
+  installEngineSchema(b.db)
+  const send=(id:string)=>b.embed({model,input:'same'}, {...b.auth,'idempotency-key':id})
+  const replies=await Promise.all(['first','first','second','overflow'].map(send))
+  assert.deepEqual(replies.map(x=>x.statusCode).sort(),[200,200,403,409])
+  assert.equal(b.sent.length,2)
+  assert.equal(b.sent[0].during,b.sent[1].during)
+  assert.equal(b.db.prepare("SELECT count(*) n FROM model_charges").get()!.n,2)
+  assert.equal(b.db.prepare("SELECT count(*) n FROM engine_accounting WHERE kind='meter' AND state='reserved'").get()!.n,2)
+  assert.equal(b.db.prepare("SELECT remaining FROM model_leases").get()!.remaining,0)
+})
+
+test('forty simultaneous small model requests fit admission',async t=>{
+ const b=await broker(t,good(1),{calls:40,budget:100000})
+ const results=await Promise.all(Array.from({length:40},()=>b.embed({model,input:'hello'})))
+ assert.ok(results.every(x=>x.statusCode===200),JSON.stringify(results.map(x=>x.statusCode)))
+ assert.equal(b.sent.length,40)
+})

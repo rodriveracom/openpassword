@@ -34,20 +34,8 @@ export const depositState = z.enum(['open', 'approved', 'refused', 'expired'])
 export const fingerprint = (secret: string) =>
   createHash('sha256').update(secret).digest('hex').slice(0, 16)
 
-export type DepositView = {
-  id: string
-  state: z.infer<typeof depositState>
-  provider: string
-  provider_name: string
-  label: string
-  external_identity: string
-  fingerprint: string
-  host: { id: string; label: string }
-  host_removed: boolean
-  created_at: string
-  expires_at: string
-  connection_id: string | null
-}
+import type { DepositView } from '../contracts/console/approval-views.ts'
+export type { DepositView } from '../contracts/console/approval-views.ts'
 
 type Row = Record<string, unknown>
 type Principal = { tenant: string; role: string }

@@ -2,7 +2,7 @@
 // One page for a grant bundle. Everything it says about the grants is read from the stored request, whose hash the
 // approval sends back.
 import { useEffect, useState } from 'react'
-import type { BundleView } from '../server/bundles'
+import type { BundleView } from '../contracts/console/bundle'
 import type { Provider } from '../packages/connectors'
 import { asksEachTime, describeAction } from './action-words'
 import { dollars } from './money'

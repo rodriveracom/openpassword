@@ -4,10 +4,26 @@ import { Approvals } from '../../screens/approvals'
 import { Section } from '../../ui/section'
 
 export default function Page() {
-  const { w, linked, given, busy, work, load, includes, depositCard, approvalCard, give, said } = useConsole()
+  const {
+    show,
+    w,
+    linked,
+    given,
+    busy,
+    work,
+    load,
+    includes,
+    depositCard,
+    approvalCard,
+    give,
+    said,
+  } = useConsole()
   return (
     <Section>
-      <Approvals {...{ w, linked, given, busy, work, load, includes, depositCard, approvalCard, give, said }} />
+      <Approvals
+        create={(category) => show('item', category)}
+        {...{ w, linked, given, busy, work, load, includes, depositCard, approvalCard, give, said }}
+      />
     </Section>
   )
 }

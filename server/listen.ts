@@ -19,14 +19,11 @@ export function heldSocket(env: Record<string, string | undefined>, pid: number)
 }
 export async function listen(api: FastifyInstance, held: boolean, port: number) {
   if (!held) return void (await api.listen({ host: '127.0.0.1', port }))
-  // Node listens on the descriptor and ignores the host, which keeps Fastify from adding bindings of its own.
-  const inherited = { host: '127.0.0.1', fd: 3 }
-  try {
-    await api.listen(inherited)
-  } catch (error) {
-    throw new ListenError('listen_socket_invalid', (error as Error).message)
-  }
-  loopback(api.server, port)
+  // An untrusted fd may be a wildcard listener. Fastify enumerates interfaces
+  // before its log resolver runs. Use the same validated activation path as
+  // the console after booting all plugins. Keep ordinary binds on api.listen.
+  await api.ready()
+  await listenServer(api.server, true, port)
 }
 // The same for a plain server, which the console is.
 export async function listenServer(server: Server, held: boolean, port: number) {

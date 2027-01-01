@@ -1,3 +1,4 @@
+import { bridgeReady, diagnostic, tail } from './cli-diagnostics.ts'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
@@ -54,7 +55,7 @@ export async function checkLoginApproval(page: Page, origin: string, home: strin
     stdio: ['ignore', 'ignore', 'pipe'],
   })
   try {
-    await once(bridge.stderr!, 'data')
+    await bridgeReady(bridge)
     const agent = spawn(
       process.execPath,
       [
@@ -69,7 +70,7 @@ export async function checkLoginApproval(page: Page, origin: string, home: strin
     let out = '',
       said = ''
     agent.stdout!.on('data', (part) => (out += part))
-    agent.stderr!.on('data', (part) => (said += part))
+    agent.stderr!.on('data', (part) => (said = tail(said,part)))
     const done = once(agent, 'close')
     const asked = page.locator('section.keyAccess article').filter({ hasText: 'browser asks for the login' })
     await asked.waitFor({ timeout: 15000 })
@@ -79,7 +80,7 @@ export async function checkLoginApproval(page: Page, origin: string, home: strin
     await choose.selectOption((await choose.locator('option', { hasText: 'demo login' }).getAttribute('value'))!)
     await captureBoth(page, 'login-approval', false)
     await asked.getByRole('button', { name: 'Approve' }).click()
-    assert.equal((await done)[0], 0, said)
+    assert.equal((await done)[0], 0, diagnostic(said))
     assert.equal(out, 'demo@example.invalid true\n')
     await page.getByText('· username and password ·').waitFor()
   } finally {

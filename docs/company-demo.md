@@ -15,7 +15,7 @@ Use synthetic values throughout. For a real handoff, treat the member token as a
 
 ## Rehearse or present from a clean workspace
 
-**Presenter · local development machine · no sudo.** Use a checkout with Node 24, Go and the build tools described in the main README, plus a Chromium executable. From the project root:
+**Presenter · local development machine · no sudo.** Use a checkout with Node 24, Rust and the build tools described in the main README, plus a Chromium executable. From the project root:
 
 ```sh
 make setup

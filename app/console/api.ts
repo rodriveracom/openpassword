@@ -26,7 +26,8 @@ async function retried(safe: boolean, attempt: () => Promise<Response>) {
   return attempt()
 }
 const gateway = [500, 502, 503, 504]
-export const unreachable = 'OpenPassword is not answering. It may be restarting; try again in a moment.'
+export const unreachable =
+  'OpenPassword is not answering. It may be restarting; try again in a moment.'
 // The broker answers in JSON. While it restarts, the answer is a proxy's error page or none at all: said in plain words,
 // and marked `away` so that a page waiting on a restart can tell it from a refusal.
 async function answered(sent: Promise<Response>): Promise<[Response, any]> {
@@ -37,6 +38,7 @@ async function answered(sent: Promise<Response>): Promise<[Response, any]> {
     throw Object.assign(Error(unreachable), { away: true })
   }
   // A change with nothing to say answers with no body.
+  if (r.status === 304) return [r, null]
   if (r.status === 204) return [r, {}]
   try {
     return [r, await r.json()]
@@ -48,7 +50,12 @@ async function answered(sent: Promise<Response>): Promise<[Response, any]> {
     })
   }
 }
-export async function request(path: string, body?: unknown, method = body ? 'POST' : 'GET'): Promise<any> {
+export async function request(
+  path: string,
+  body?: unknown,
+  method = body ? 'POST' : 'GET',
+  etag?: string,
+): Promise<any> {
   // One key per change, reused on every retry, so a change sent twice is applied once.
   const key =
     method !== 'GET' &&
@@ -66,6 +73,7 @@ export async function request(path: string, body?: unknown, method = body ? 'POS
         method,
         cache: 'no-store',
         headers: {
+          ...(etag && method === 'GET' ? { 'If-None-Match': etag } : {}),
           ...(body ? { 'Content-Type': 'application/json' } : {}),
           ...(key ? { 'Idempotency-Key': key } : {}),
           ...(proof ? { 'OpenPassword-Approval': proof } : {}),
@@ -74,6 +82,7 @@ export async function request(path: string, body?: unknown, method = body ? 'POS
       }),
     )
   let [r, data] = await answered(send())
+  if (etag && r.status === 304) return null
   if (r.status === 428 && data.approval) {
     const { id, options } = data.approval
     const response = await usePasskey(options)
